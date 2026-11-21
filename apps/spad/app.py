@@ -20,6 +20,7 @@ DIGITS = {BUTTON_0: 0, BUTTON_1: 1, BUTTON_2: 2, BUTTON_3: 3, BUTTON_4: 4,
           BUTTON_5: 5, BUTTON_6: 6, BUTTON_7: 7, BUTTON_8: 8, BUTTON_9: 9}
 KEYS = ("C", "G", "D", "A", "E", "B", "F#", "F", "Bb", "Eb", "Ab", "Db")
 FG, BG, HI, DIM = TFT_WHITE, TFT_BLACK, TFT_CYAN, TFT_DARKGREY
+F_HINT, F_BODY, F_BIG, F_HUGE = 0, 1, 2, 4  # Picoware font sizes 5x8, 7x12, 11x16, 17x24
 ABOUT = ("Offline songwriting notebook", "Lyrics, chords, guitar/bass/drum tab",
          "Files: /picoware/songpad/", "Plain JSON + ChordPro/TXT export")
 
@@ -34,10 +35,20 @@ class App:
         self.d = vm.draw
         self.W = self.d.size.x
         self.H = self.d.size.y
-        fs = self.d.font_size
-        self.cw = max(fs.x, 5)
-        self.lh = fs.y + 3
+        # Fonts: body text uses the 7x12 face, menus/titles the 11x16 face,
+        # key hints the 5x8 face. Sizes are passed per call so the system's
+        # default font (used by the on-screen keyboard and other apps) is untouched.
+        self.cw, self.ch = self.metrics(F_BODY)
+        self.lh = self.ch + 3
         self.cols = self.W // self.cw
+        self.bcw, bch = self.metrics(F_BIG)
+        self.blh = bch + 6
+        self.bcols = self.W // self.bcw
+        hcw, hch = self.metrics(F_HINT)
+        self.hcols = self.W // hcw
+        self.hint_h = hch + 4
+        self.top_h = bch + 6  # title bar height
+        self.body_top = self.top_h + 6
         self.store = Store(vm.storage)
         self.mode = "home"
         self.stack = []
@@ -76,38 +87,61 @@ class App:
         self.ccapo = 0
 
     # ---------------------------------------------------------- drawing
+    def metrics(self, size):
+        f = self.d.get_font(size)
+        return max(f.width + f.spacing, 5), f.height
+
+    def t(self, pos, text, color, size=F_BODY):
+        self.d.text(pos, text, color, size)
+
     def begin(self, title, hint=""):
         d = self.d
         d.erase()
-        d.fill_rectangle(V(0, 0), V(self.W, self.lh + 4), TFT_BLUE)
-        d.text(V(4, 3), title[: self.cols - 1], FG)
+        d.fill_rectangle(V(0, 0), V(self.W, self.top_h), TFT_BLUE)
+        self.t(V(4, 3), title[: self.bcols - 1], FG, F_BIG)
         if hint:
-            y = self.H - self.lh - 2
-            d.fill_rectangle(V(0, y), V(self.W, self.lh + 2), DIM)
-            d.text(V(4, y + 2), hint[: self.cols - 1], HI)
+            y = self.H - self.hint_h
+            d.fill_rectangle(V(0, y), V(self.W, self.hint_h), DIM)
+            self.t(V(3, y + 2), hint[: self.hcols - 1], HI, F_HINT)
         if self.msg:
-            d.text(V(4, self.H - 2 * self.lh - 4), self.msg[: self.cols - 1], TFT_YELLOW)
+            y = self.bottom() - self.lh
+            d.fill_rectangle(V(0, y - 2), V(self.W, self.lh + 2), BG)
+            self.t(V(4, y), self.msg[: self.cols - 1], TFT_YELLOW)
 
     def end(self):
         self.d.swap()
         self.dirty = False
 
-    def body_rows(self):
-        return (self.H - 3 * self.lh - 10) // self.lh
+    def bottom(self):
+        """First y below the usable body (top of the hint bar)."""
+        return self.H - self.hint_h - 2
 
-    def list_view(self, items, top=None):
-        """Draw a scrolling selectable list; returns nothing."""
-        top = self.lh + 10 if top is None else top
-        rows = self.body_rows()
+    def body_rows(self, top=None, lh=None):
+        top = self.body_top if top is None else top
+        lh = self.lh if lh is None else lh
+        reserve = self.lh + 2 if self.msg else 0
+        return max(1, (self.bottom() - reserve - top) // lh)
+
+    def list_view(self, items, top=None, big=True):
+        """Draw a scrolling selectable list (big font for menus); returns nothing."""
+        top = self.body_top if top is None else top
+        lh = self.blh if big else self.lh + 4
+        size, cols = (F_BIG, self.bcols) if big else (F_BODY, self.cols)
+        rows = self.body_rows(top, lh)
         if self.sel < self.scroll:
             self.scroll = self.sel
         elif self.sel >= self.scroll + rows:
             self.scroll = self.sel - rows + 1
+        pad = 3 if big else 2
         for i in range(self.scroll, min(len(items), self.scroll + rows)):
-            y = top + (i - self.scroll) * self.lh
+            y = top + (i - self.scroll) * lh
             if i == self.sel:
-                self.d.fill_rectangle(V(0, y - 1), V(self.W, self.lh), TFT_BLUE)
-            self.d.text(V(8, y), items[i][: self.cols - 2], FG)
+                self.d.fill_rectangle(V(0, y), V(self.W, lh), TFT_BLUE)
+            self.t(V(8, y + pad), items[i][: cols - 2], FG, size)
+        if len(items) > rows:  # scroll indicator
+            h = max(8, (self.bottom() - top) * rows // len(items))
+            y = top + (self.bottom() - top - h) * self.scroll // max(1, len(items) - rows)
+            self.d.fill_rectangle(V(self.W - 3, y), V(3, h), DIM)
 
     def flash(self, text):
         self.msg = text
@@ -289,7 +323,7 @@ class App:
     def draw_about(self):
         self.begin("About", "Back")
         for i, t in enumerate(ABOUT):
-            self.d.text(V(8, self.lh + 14 + i * self.lh), t, FG)
+            self.t(V(8, self.body_top + 4 + i * self.lh), t, FG)
         self.end()
 
     def key_about(self, b):
@@ -303,7 +337,7 @@ class App:
         if idx:
             self.list_view([e["t"] for e in idx])
         else:
-            self.d.text(V(8, self.lh + 14), "No songs yet - press N", FG)
+            self.t(V(8, self.body_top + 4), "No songs yet - press N", FG)
         self.end()
 
     def key_songs(self, b):
@@ -336,9 +370,9 @@ class App:
     def draw_song(self):
         s = self.song
         self.begin(s["title"], "Enter open   Back")
-        self.d.text(V(8, self.lh + 8), "Key %s %s  %d bpm  capo %d" % (
+        self.t(V(8, self.body_top), "Key %s %s  %d bpm  capo %d" % (
             s["key"], s["mode"], s["tempo"], s["capo"]), HI)
-        self.list_view(self.SONG, top=self.lh * 2 + 14)
+        self.list_view(self.SONG, top=self.body_top + self.lh + 6)
         self.end()
 
     def key_song(self, b):
@@ -418,7 +452,7 @@ class App:
         if items:
             self.list_view(items)
         else:
-            self.d.text(V(8, self.lh + 14), "Empty - press N to add a verse", FG)
+            self.t(V(8, self.body_top + 4), "Empty - press N to add a verse", FG)
         self.end()
 
     def key_sections(self, b):
@@ -482,18 +516,18 @@ class App:
         self.begin("%s  key %s" % (sc["label"], self.song["key"]),
                    "1-7 chord 0 clr Ent text N new D del S 7th")
         ch = self.chords_now()
-        d.text(V(4, self.lh + 8), " ".join("%d:%s" % (i + 1, c) for i, c in enumerate(ch))[: self.cols - 1], HI)
-        y = self.lh * 2 + 12
-        rows = (self.H - y - self.lh * 3) // (self.lh * 2)
+        self.t(V(4, self.body_top), " ".join("%d:%s" % (i + 1, c) for i, c in enumerate(ch))[: self.cols - 1], HI)
+        y = self.body_top + self.lh + 6
+        rows = self.body_rows(y, self.lh * 2 + 2)
         first = max(0, min(self.line - rows // 2, len(sc["lines"]) - rows))
         for i in range(first, min(len(sc["lines"]), first + rows)):
             ln = sc["lines"][i]
             sel = i == self.line
             if sel:
                 d.fill_rectangle(V(0, y - 1), V(self.W, self.lh * 2), TFT_BLUE)
-            d.text(V(4, y), fmt.chord_row(ln)[: self.cols - 8], TFT_YELLOW)
-            d.text(V(4, y + self.lh), ln["t"][: self.cols - 8], FG)
-            d.text(V(self.W - 6 * self.cw, y + self.lh), "%ds" % sylls.line_syllables(ln["t"]), DIM)
+            self.t(V(4, y), fmt.chord_row(ln)[: self.cols - 8], TFT_YELLOW)
+            self.t(V(4, y + self.lh), ln["t"][: self.cols - 8], FG)
+            self.t(V(self.W - 6 * self.cw, y + self.lh), "%ds" % sylls.line_syllables(ln["t"]), DIM)
             if sel:
                 cx = 4 + min(self.col, self.cols - 9) * self.cw
                 d.fill_rectangle(V(cx, y + self.lh * 2 - 3), V(self.cw, 2), TFT_GREEN)
@@ -556,12 +590,12 @@ class App:
         key = theory.transpose_chord(s["key"], self.semis, theory.uses_flats(s["key"])) if self.semis else s["key"]
         self.begin("%s - key %s" % (s["title"][:18], key), "L/R transpose  Up/Dn scroll")
         rows = self.chart_rows()
-        n = (self.H - 3 * self.lh - 10) // self.lh
+        n = self.body_rows()
         self.sel = max(0, min(self.sel, max(0, len(rows) - n)))
-        y = self.lh + 10
+        y = self.body_top
         colr = {"h": HI, "c": TFT_YELLOW, "t": FG}
         for kind, text in rows[self.sel: self.sel + n]:
-            self.d.text(V(4, y), text, colr[kind])
+            self.t(V(4, y), text, colr[kind])
             y += self.lh
         self.end()
 
@@ -586,7 +620,7 @@ class App:
         if items:
             self.list_view(items)
         else:
-            self.d.text(V(8, self.lh + 14), "None - G, B or D adds a tab", FG)
+            self.t(V(8, self.body_top + 4), "None - G, B or D adds a tab", FG)
         self.end()
 
     def key_tabs(self, b):
@@ -624,28 +658,29 @@ class App:
         self.begin("%s  bar %d/%d" % (t["name"], self.tbar + 1, len(t["bars"])),
                    ("Ent hit xoXgfd@# Bksp N bar" if self.tab["inst"] == "drums" else "0-9 fret h/p/s/l/b/r/v/x Bksp N bar"))
         steps = t["steps"]
-        cw = self.cw * (2 if drums else 4)
         x0 = 4 + self.cw * 3
-        y0 = self.lh + 14
+        cw = (self.W - x0 - 4) // steps
+        y0 = self.body_top + 4
         labels = tabs.row_labels(t)
-        rh = self.lh + 3
+        rh = min(self.lh * 2, (self.bottom() - y0 - self.lh * 2) // tabs.n_rows(t))
         for r in range(tabs.n_rows(t)):
             y = y0 + r * rh
-            d.text(V(4, y), labels[r], HI)
+            ty = y + (rh - self.ch) // 2
+            self.t(V(4, ty), labels[r], HI)
             for s in range(steps):
                 x = x0 + s * cw
                 tok = tabs.get_cell(t, self.tbar, s, r)
                 cur = s == self.tstep and r == self.trow
                 if cur:
                     d.fill_rectangle(V(x, y - 1), V(cw, rh), TFT_BLUE)
-                d.text(V(x + 2, y), tok if tok else ("-" if not drums else "."), FG if tok else DIM)
+                self.t(V(x + 2, ty), tok if tok else ("-" if not drums else "."), FG if tok else DIM)
             d.fill_rectangle(V(x0 - 3, y - 1), V(1, rh), DIM)
         if not drums:
             cell = tabs.get_cell(t, self.tbar, self.tstep, self.trow)
-            d.text(V(4, y0 + tabs.n_rows(t) * rh + 6), "step %d  string %s  [%s]" % (
+            self.t(V(4, y0 + tabs.n_rows(t) * rh + 6), "step %d  string %s  [%s]" % (
                 self.tstep + 1, labels[self.trow].strip(), cell), TFT_YELLOW)
         else:
-            d.text(V(4, y0 + tabs.n_rows(t) * rh + 6),
+            self.t(V(4, y0 + tabs.n_rows(t) * rh + 6),
                    "x o X g f d @ #  Space=hit  +=row", TFT_YELLOW)
         self.end()
 
@@ -741,9 +776,12 @@ class App:
         self.begin("Metronome", "Space start/stop  L/R +-5  Up/Dn +-1  T tap")
         if self.running and self.flashing:
             col = TFT_RED if self.beat == 0 else TFT_GREEN
-            d.fill_rectangle(V(0, self.lh + 4), V(self.W, self.H - 2 * self.lh - 10), col)
-        d.text(V(self.W // 2 - 4 * self.cw, self.H // 2 - 10), "%3d BPM" % self.bpm, FG if not self.flashing else BG)
-        d.text(V(self.W // 2 - 3 * self.cw, self.H // 2 + 10), "beat %d" % (self.beat + 1) if self.running else "stopped", DIM if not self.flashing else BG)
+            d.fill_rectangle(V(0, self.top_h), V(self.W, self.bottom() - self.top_h), col)
+        hcw, hch = self.metrics(F_HUGE)
+        big = "%d BPM" % self.bpm
+        self.t(V((self.W - len(big) * hcw) // 2, self.H // 2 - hch), big, FG if not self.flashing else BG, F_HUGE)
+        sub = "beat %d" % (self.beat + 1) if self.running else "stopped"
+        self.t(V((self.W - len(sub) * self.bcw) // 2, self.H // 2 + 12), sub, DIM if not self.flashing else BG, F_BIG)
         self.end()
 
     def key_metro(self, b):
@@ -783,17 +821,17 @@ class App:
         mode = "minor" if self.cminor else "major"
         ch = theory.diatonic(key, mode, self.sevenths)
         self.begin("Chords: %s %s" % (key, mode), "L/R key Up/Dn mode S 7ths +/- capo")
-        y = self.lh + 10
+        y = self.body_top
         romans = theory.ROMAN
         for i, c in enumerate(ch):
             r = romans[i] if not self.cminor else romans[i].lower() if i in (0, 3, 4) else romans[i]
-            self.d.text(V(8, y), "%-4s  %s" % (r, c), FG)
-            y += self.lh
+            self.t(V(8, y), "%-4s  %s" % (r, c), FG, F_BIG)
+            y += self.blh - 4
         y += 4
         for name, degs in theory.PROGRESSIONS[:4]:
-            self.d.text(V(8, y), (name + ": " + " ".join(theory.progression(key, mode, degs, self.sevenths)))[: self.cols - 2], TFT_YELLOW)
+            self.t(V(8, y), (name + ": " + " ".join(theory.progression(key, mode, degs, self.sevenths)))[: self.cols - 2], TFT_YELLOW)
             y += self.lh
-        self.d.text(V(8, y + 4), "Capo %d -> play %s shapes" % (self.ccapo, theory.capo_shapes(key, self.ccapo)), HI)
+        self.t(V(8, y + 4), "Capo %d -> play %s shapes" % (self.ccapo, theory.capo_shapes(key, self.ccapo)), HI)
         self.end()
 
     def key_chords(self, b):
@@ -826,9 +864,9 @@ class App:
     def draw_history(self):
         self.begin("History: " + self.song["title"][:20], "Enter restore  N save checkpoint  Back")
         if self.revs:
-            self.list_view([self.rev_label(r) for r in self.revs])
+            self.list_view([self.rev_label(r) for r in self.revs], big=False)
         else:
-            self.d.text(V(8, self.lh + 14), "No revisions yet", FG)
+            self.t(V(8, self.body_top + 4), "No revisions yet", FG)
         self.end()
 
     def key_history(self, b):
@@ -866,9 +904,9 @@ class App:
         self.begin("Ideas", "N new idea   Up/Dn scroll   Back")
         items = [i["text"] for i in self.store.list_ideas()]
         if items:
-            self.list_view(items)
+            self.list_view(items, big=False)
         else:
-            self.d.text(V(8, self.lh + 14), "No ideas yet - press N", FG)
+            self.t(V(8, self.body_top + 4), "No ideas yet - press N", FG)
         self.end()
 
     def key_ideas(self, b):
