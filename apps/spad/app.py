@@ -64,6 +64,7 @@ class App:
         self.tauto = False   # start playing as soon as the tab editor opens
         self.tnext = None    # tab playback: (time, sounds) for the second half of a step
         self.ask_cb = None
+        self.ask_new = False  # a text prompt was opened this tick and is not drawn yet
         self.edited = False
         self.last_flush = 0
         self.last_snap = 0
@@ -379,15 +380,20 @@ class App:
         self.ask_max = max_chars
         self.prev_mode = self.mode
         self.mode = "ask"
+        # The prompt is drawn on the next tick, not here. Picoware's text screen reads
+        # its key from vm.button (since late 2026), and that still holds the Enter that
+        # opened this prompt until the tick is over. Drawn now, the prompt would take
+        # that Enter as "save" and close itself.
+        self.ask_new = True
         self.vm.input_manager.reset()
-        kb.run(force=True)
 
     def run_ask(self, button):
         kb = self.vm.keyboard
         if button == BUTTON_BACK:
             self.finish_ask(None)
             return
-        running = kb.run(max_characters=self.ask_max)
+        first, self.ask_new = self.ask_new, False
+        running = kb.run(force=first, max_characters=self.ask_max)
         if kb.is_finished:
             self.finish_ask(kb.response)
         elif not running:

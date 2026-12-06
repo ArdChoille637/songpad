@@ -138,6 +138,9 @@ songs: edit, transpose or delete them like your own.
 - `tests/test_device.py` runs the storage code on `tests/devicecard.py`, a stand-in card with
   the two habits of the PicoCalc's card driver that the simulator lacks: its 6-file folders,
   and folder listings that include `.` and `..` (removing those would empty a whole folder).
+- `tests/test_prompt.py` runs the text prompts (song title, lyric line) against both ways
+  Picoware's text screen has read its key. On the newer one the Enter that opens a prompt is
+  still pressed while the prompt opens, so a prompt must not be drawn in that same tick.
 - `tests/scripts/sim.sh tour` - walks every screen in the Picoware desktop simulator from an
   empty card and fails on any error (`PICOWARE=/path/to/picoware` if it is not next to this repo).
 - `tests/scripts/sim.sh sound` - adds the example songs, then strums and plays tabs with the
