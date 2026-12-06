@@ -17,7 +17,10 @@ PURPLE = rgb(120, 60, 170)
 GREY = rgb(90, 90, 100)
 TEAL = rgb(20, 130, 130)
 PANEL = rgb(18, 18, 24)    # body background of the active blade
-EDGE = rgb(0, 0, 0)        # line between spines
+EDGE = rgb(0, 0, 0)        # line between spines, popup shadow
+BAR = rgb(30, 30, 38)      # key-hint bar
+BARTEXT = rgb(165, 165, 180)
+MUTED = rgb(120, 120, 135)
 
 
 def layout(n, active, width, spine=SPINE):
@@ -30,6 +33,33 @@ def layout(n, active, width, spine=SPINE):
     x = 0
     for i in range(n):
         w = aw if i == active else spine
+        out.append((i, x, w))
+        x += w
+    return out
+
+
+def shade(c, pct):
+    """RGB565 color at pct brightness: under 100 darkens, over 100 fades toward white."""
+    r, g, b = (c >> 11) & 31, (c >> 5) & 63, c & 31
+    if pct <= 100:
+        r, g, b = r * pct // 100, g * pct // 100, b * pct // 100
+    else:
+        k = min(100, pct - 100)
+        r, g, b = r + (31 - r) * k // 100, g + (63 - g) * k // 100, b + (31 - b) * k // 100
+    return (r << 11) | (g << 5) | b
+
+
+def slide(n, old, new, width, step, steps, spine=SPINE):
+    """Layout part-way through a blade flip from `old` to `new` (step 0..steps).
+    Widths are blended, so the closing blade shrinks while the opening one grows."""
+    a = layout(n, old, width, spine)
+    b = layout(n, new, width, spine)
+    out = []
+    x = 0
+    for i in range(n):
+        w = a[i][2] + (b[i][2] - a[i][2]) * step // steps
+        if i == n - 1:
+            w = width - x  # absorb rounding so the row always fills the screen
         out.append((i, x, w))
         x += w
     return out

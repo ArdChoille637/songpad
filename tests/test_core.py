@@ -179,6 +179,32 @@ class StoreRoundTrip(unittest.TestCase):
         self.s.add_idea("second", 2, "2026-12")
         self.assertEqual([i["text"] for i in self.s.list_ideas()], ["second", "hook: porch light"])
 
+    def test_delete_idea(self):
+        self.s.add_idea("keep", 1, "2026-11")
+        self.s.add_idea("drop", 2, "2026-12")
+        drop = [i for i in self.s.list_ideas() if i["text"] == "drop"][0]
+        self.assertTrue(self.s.delete_idea(drop["id"]))
+        self.assertEqual([i["text"] for i in self.s.list_ideas()], ["keep"])
+        self.assertFalse(self.s.delete_idea("nope"))
+
+    def test_duplicate_song(self):
+        st = self.s
+        song, secs, _ = self._song()
+        song["tempo"] = 88
+        song["order"].append(song["order"][0])  # a repeated section
+        st.save_song(song)
+        new = st.duplicate_song(song["id"])
+        self.assertNotEqual(new["id"], song["id"])
+        self.assertEqual(new["title"], song["title"] + " copy")
+        self.assertEqual(new["tempo"], 88)
+        self.assertEqual(new["order"], song["order"])
+        again = st.load_song(new["id"])
+        self.assertEqual(again["order"], song["order"])
+        self.assertEqual(sorted(st.load_sections(again)), sorted(secs))
+        self.assertEqual(len(st.load_tabs(again)), len(song["tabs"]))
+        self.assertEqual(len(st.index()), 2)
+        self.assertIsNone(st.duplicate_song("missing"))
+
 
 if __name__ == "__main__":
     unittest.main()
