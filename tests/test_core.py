@@ -165,8 +165,10 @@ class StoreRoundTrip(unittest.TestCase):
         revs = st.revisions(song["id"])
         self.assertEqual(len(revs), st.MAX_REV)
         self.assertEqual(revs[0]["seq"], st.MAX_REV + 5)
-        files = [f for f in os.listdir(self.d + "/picoware/songpad/songs/%s/history" % song["id"]) if f != "index.json"]
+        hist = self.d + "/picoware/songpad/songs/%s/history" % song["id"]
+        files = [f for _, _, fs in os.walk(hist) for f in fs if f != "index.json"]
         self.assertEqual(len(files), st.MAX_REV)
+        self.assertEqual(sorted(os.listdir(hist)), ["0", "1", "2", "3", "index.json"])
 
     def test_write_skips_identical(self):
         st = self.s
@@ -208,10 +210,13 @@ class StoreRoundTrip(unittest.TestCase):
         self.assertNotEqual(new["id"], song["id"])
         self.assertEqual(new["title"], song["title"] + " copy")
         self.assertEqual(new["tempo"], 88)
-        self.assertEqual(new["order"], song["order"])
+        self.assertEqual(len(new["order"]), 2)
+        self.assertEqual(new["order"][0], new["order"][1])  # the repeat is still a repeat
+        self.assertNotIn(new["order"][0], song["order"])    # but the copy has ids of its own
         again = st.load_song(new["id"])
-        self.assertEqual(again["order"], song["order"])
-        self.assertEqual(sorted(st.load_sections(again)), sorted(secs))
+        self.assertEqual(again["order"], new["order"])
+        self.assertEqual([s["lines"] for s in st.load_sections(again).values()],
+                         [s["lines"] for s in secs.values()])
         self.assertEqual(len(st.load_tabs(again)), len(song["tabs"]))
         self.assertEqual(len(st.index()), 2)
         self.assertIsNone(st.duplicate_song("missing"))

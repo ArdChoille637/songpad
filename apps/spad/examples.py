@@ -134,9 +134,6 @@ def add(store):
         ids = []
         for typ, label, lines in secs:
             sec = store.new_section(song, typ)
-            while sec["id"] in ids:  # ids are random: never let two sections share one
-                song["order"].pop()
-                sec = store.new_section(song, typ)
             sec["label"] = label
             sec["lines"] = [parse(ln) for ln in lines]
             store.save_section(song["id"], sec)

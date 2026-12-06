@@ -1252,6 +1252,9 @@ class App:
         typ = "verse" if not order else (
             "chorus" if self.secs[order[-1]]["type"] == "verse" else "verse")
         sc = self.store.new_section(self.song, typ)
+        if not sc:
+            self.flash("Song is full: %d sections" % len(self.secs))
+            return
         self.secs[sc["id"]] = sc
         self.save_song()
         self.bsel_set(len(order))
@@ -1326,7 +1329,9 @@ class App:
         return items
 
     def add_tab(self, inst):
-        self.store.new_tab(self.song, tabs.new_tab(inst, 1))
+        if not self.store.new_tab(self.song, tabs.new_tab(inst, 1)):
+            self.flash("Song is full: %d tabs" % len(self.song["tabs"]))
+            return
         self.save_song()
         self.bsel_set(len(self.song["tabs"]))
 
@@ -1353,9 +1358,8 @@ class App:
         self.ask("Tab name", t.get("name", ""), ren, 24)
 
     def del_tab(self, k):
-        tid = self.song["tabs"].pop(k)
         self.tab = None
-        self.store.st.remove("%s/songs/%s/tabs/%s.json" % (self.store.root, self.song["id"], tid))
+        self.store.delete_tab(self.song, self.song["tabs"][k])
         self.bsel_set(max(0, min(k + 1, len(self.song["tabs"]))))
         self.save_song()
 
