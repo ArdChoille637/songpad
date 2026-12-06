@@ -11,8 +11,12 @@ from spad import blades as bl
 from spad.ui import V, FG, HI, YELLOW, SELECT, DIGITS
 
 
+NOTE_MS = 700  # a plucked note or drum hit rings 0.6 s at most; a little spare
+
+
 def enter(a):
     a.tplay = None
+    a.tnext = None
     if a.tauto:
         a.tauto = False
         start(a)
@@ -57,8 +61,9 @@ def draw(a):
     a.end()
 
 
-# ---- playback: one step per tick; notes block for their length, so the screen is
-# only redrawn during silent steps (drawing takes longer than a short note).
+# ---- playback: one step per tick. With the instrument sounds a note starts and rings
+# on its own, so the playhead can move every step. Plain tones block for their
+# length, so then the screen is only redrawn during silent steps.
 def step_ms(a):
     nb = int(a.sig.split("/")[0])
     return max(40, nb * 60000 // max(30, a.bpm) // a.tab["steps"])
@@ -75,34 +80,48 @@ def start(a):
 
 def stop(a):
     a.tplay = None
+    a.tnext = None
     a.dirty = True
 
 
 def tick(a):
-    if a.tplay is None or a.since(a.tplay) < 0:
+    if a.tplay is None:
+        return
+    if a.tnext is not None and a.since(a.tnext[0]) >= 0:
+        a.wav(a.tnext[1], NOTE_MS)  # second half of a hammer-on, pull-off or slide
+        a.tnext = None
+    if a.since(a.tplay) < 0:
         return
     from time import ticks_add
     t = a.tab
     sm = step_ms(a)
     if a.since(a.tplay) > sm:  # fell behind (a redraw, a slow card): pick up from now
         a.tplay = a.now()
-    snd = tabs.step_sound(t, a.tbar, a.tstep)
     a.tplay = ticks_add(a.tplay, sm)
-    if snd:
-        each = max(10, (sm - 12) // len(snd))
-        for lf, rf in snd:
-            if not a.beep(lf, rf, each):
-                stop(a)
-                a.flash("No sound on this device")
-                return
-    elif sm > a.ft + 20:
-        draw(a)  # a rest long enough to move the playhead on screen
+    free = True  # nothing blocked during this step, so there is time to draw
+    ph = tabs.step_notes(t, a.tbar, a.tstep) if a.inst_on() else None
+    if ph and a.wav(ph[0], NOTE_MS):
+        if len(ph) > 1:
+            a.tnext = (ticks_add(a.now(), sm // 2), ph[1])
+    elif ph is None or ph:  # no instrument sounds, or this one would not start: tones
+        snd = tabs.step_sound(t, a.tbar, a.tstep)
+        if snd:
+            free = False
+            each = max(10, (sm - 12) // len(snd))
+            for lf, rf in snd:
+                if not a.beep(lf, rf, each):
+                    stop(a)
+                    a.flash("No sound on this device")
+                    return
+    shown = free and sm > a.ft + 20
+    if shown:
+        draw(a)  # time enough to move the playhead on screen
     a.tstep += 1
     if a.tstep >= t["steps"]:
         a.tstep = 0
         if a.tbar + 1 < len(t["bars"]):
             a.tbar += 1
-            if not snd or sm > a.ft + 40:
+            if not shown and (free or sm > a.ft + 40):
                 draw(a)
         else:
             stop(a)

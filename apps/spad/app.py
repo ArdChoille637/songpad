@@ -8,7 +8,7 @@ from picoware.system.buttons import (
 from spad import theory, tabs, fmt
 from spad import blades as bl
 from spad.store import Store
-from spad.ui import V, FG, YELLOW, F_HINT, F_BODY, F_BIG, SELECT, KEYS, SIGS, VERSION
+from spad.ui import V, FG, YELLOW, F_HINT, F_BODY, F_BIG, SELECT, KEYS, SIGS, VERSION, SND
 
 
 class App:
@@ -62,6 +62,7 @@ class App:
         self.last_digit_at = -1
         self.tplay = None    # tab playback: next step time while playing
         self.tauto = False   # start playing as soon as the tab editor opens
+        self.tnext = None    # tab playback: (time, sounds) for the second half of a step
         self.ask_cb = None
         self.edited = False
         self.last_flush = 0
@@ -72,6 +73,9 @@ class App:
         self.pl = None       # chart play-along state
         self.bpl = 2         # play-along: bars per lyric line
         self.sound_ok = True  # False once we learn this device cannot play notes
+        self.snd = None      # instrument sound files on the card? None = not looked yet
+        self.vo = []         # when each instrument sound still ringing will end (ticks)
+        self.wt = 0          # measured ms to start one instrument sound
         # metronome
         self.bpm = 100
         self.beat = 0
@@ -224,6 +228,7 @@ class App:
         """Play a tone (left/right speaker Hz) and wait for it. False = no sound here."""
         if not self.sound_ok:
             return False
+        self.hush()  # a tone takes over the speakers, so end any ringing sample cleanly
         try:
             # the native module, not picoware.system.audio: that wrapper's
             # __setattr__ recurses forever on the desktop simulator
@@ -238,9 +243,65 @@ class App:
             self.sound_ok = False
             return False
 
-    def strum(self, frets, capo=0, ms=45):
-        """Play a chord shape string by string, then its lowest and highest note together."""
+    # Instrument sounds: plucked-string and drum samples made by tools/make_sounds.py.
+    # They start and return at once (the card plays them on its second core), unlike
+    # tones, which block. Without the files everything falls back to plain tones.
+    def inst_on(self):
+        """True when the instrument sounds are on the card and switched on."""
+        if not self.cfg.get("inst", 1) or not self.sound_ok:
+            return False
+        if self.snd is None:
+            try:
+                self.snd = bool(self.vm.storage.exists(SND + "n52.wav"))
+            except Exception:
+                self.snd = False
+        return self.snd
+
+    def hush(self):
+        """Stop any instrument sound that is still ringing."""
+        if self.vo:
+            self.vo = []
+            try:
+                self.vm.audio.stop()
+            except Exception:
+                pass
+
+    def wav(self, stems, ms, cut=False):
+        """Start instrument sounds (file names without .wav) that ring for about `ms`.
+        cut=True silences what is ringing first. The card plays 4 at a time, so when
+        the new ones would not fit, the old ones are cleared. False = nothing played."""
+        from time import ticks_add, ticks_diff
+        now = self.now()
+        self.vo = [e for e in self.vo if ticks_diff(e, now) > 0]
+        if cut or len(self.vo) + len(stems) > 4:
+            self.hush()
+        ok = False
+        try:
+            au = self.vm.audio
+            for st in stems:
+                got = au.play_wav(SND + st + ".wav")
+                if not got and self.vo:  # all 4 were busy after all: clear them, try again
+                    self.hush()
+                    got = au.play_wav(SND + st + ".wav")
+                if got:
+                    ok = True
+                    self.vo.append(ticks_add(now, ms))
+            took = self.since(now) // max(1, len(stems))
+            self.wt = (self.wt * 3 + took) // 4 if self.wt else took
+        except Exception as e:
+            print("[SongPad] samples off:", type(e).__name__, e)
+            self.snd = False
+        return ok
+
+    def strum(self, frets, capo=0, ms=45, alt=None):
+        """Sound a chord shape. With the instrument sounds it is a real strum; `alt`
+        is the shape to sound when a capo moves `frets` to one with no sound of its
+        own. Otherwise: tones string by string, then lowest and highest together."""
         from spad import shapes
+        if self.inst_on():
+            fr = alt if capo else frets
+            if fr and self.wav((shapes.stem(fr),), 2100, True):
+                return True
         fz = shapes.freqs([f + capo if f >= 0 else f for f in frets])
         for f in fz:
             if not self.beep(f, f, ms):
@@ -569,14 +630,14 @@ class App:
     INFO = ("title", "key", "mode", "tempo", "capo", "time",
             "metro", "shapes", "stats", "toset", "export")
     FIELDS = ("key", "mode", "tempo", "capo", "time")  # changed in place with the arrows
-    SETUP = ("anim", "theme", "uisound", "click", "about")
+    SETUP = ("anim", "theme", "uisound", "click", "inst", "examples", "about")
     ANIMS = ("smooth", "quick", "off")
     # ms for a blade flip. A key press always cuts a slide short, so a longer,
     # gentler slide never makes the menu wait.
-    DUR = {"smooth": 360, "quick": 200}
+    DUR = {"smooth": 360, "quick": 270}
     COUNT = {"songs": "song", "sets": "set", "ideas": "idea", "lyrics": "section",
              "tabs": "tab", "history": "save"}
-    EMPTY = {"songs": "No songs yet. Press Enter to start your first one.",
+    EMPTY = {"songs": "No songs yet. Enter starts one. Settings can add examples.",
              "sets": "A set is a list of songs to play in order, for a gig or practice.",
              "ideas": "Catch a line or a title here before it gets away.",
              "lyrics": "Press Enter to add a verse and start writing.",
@@ -1118,6 +1179,9 @@ class App:
                 "Theme: " + bl.THEMES[c.get("theme", 0) % len(bl.THEMES)][0],
                 "Menu sounds: " + ("On" if c.get("uisound") else "Off"),
                 "Metronome click: " + ("On" if c.get("click") else "Off"),
+                "Instrument sounds: " + ("Off" if not c.get("inst", 1) else
+                                         "On" if self.inst_on() else "Not on card"),
+                "Add example songs",
                 "About SongPad"]
 
     def setup_change(self, key):
@@ -1129,18 +1193,48 @@ class App:
                     "Files: /picoware/songpad/",
                     "Free memory: %d KB" % (gc.mem_free() // 1024),
                     "Screen redraw: %d ms" % self.ft]
+            if self.wt:
+                rows.append("Sound start: %d ms" % self.wt)
             self.popup("About", [(r, None) for r in rows])
+            return
+        if key == "examples":
+            self.add_examples()
             return
         if key == "anim":
             i = self.ANIMS.index(c["anim"]) if c.get("anim") in self.ANIMS else 0
             c["anim"] = self.ANIMS[(i + 1) % len(self.ANIMS)]
         elif key == "theme":
             c["theme"] = (c.get("theme", 0) + 1) % len(bl.THEMES)
+        elif key == "inst":
+            self.hush()
+            c["inst"] = 0 if c.get("inst", 1) else 1
+            self.snd = None  # look on the card again
         else:  # uisound, click: on/off
             c[key] = 0 if c.get(key) else 1
         self.store.save_settings(c)
         if key == "uisound":
             self.ui_snd(1)
+
+    def add_examples(self):
+        """Copy the example songs into the song list (ones already there are skipped)."""
+        import sys
+        self.msg = "Adding example songs..."
+        self.draw_blades()
+        try:
+            from spad import examples
+            n = examples.add(self.store)
+        except Exception as e:
+            print("[SongPad] examples:", type(e).__name__, e)
+            n = -1
+        sys.modules.pop("spad.examples", None)
+        try:
+            delattr(sys.modules["spad"], "examples")
+        except Exception:
+            pass
+        self.icache = {}
+        self.flash("Could not add the examples" if n < 0 else
+                   "Examples are already here" if n == 0 else
+                   "Added %d example song%s" % (n, "" if n == 1 else "s"))
 
     # ================================================================ SECTIONS (Lyrics blade)
     # Section k is song["order"][k]; on the blade it is row k + 1 (row 0 = "+ New").

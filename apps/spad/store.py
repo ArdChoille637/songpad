@@ -1,6 +1,6 @@
 # Plain-JSON song storage on the SD card. `st` is picoware's Storage (or a fake in tests).
 ROOT = "/picoware/songpad"
-DEFAULTS = {"anim": "smooth", "theme": 0, "uisound": 0, "click": 1}
+DEFAULTS = {"anim": "smooth", "theme": 0, "uisound": 0, "click": 1, "inst": 1}
 
 
 def _js():

@@ -1,9 +1,10 @@
 # SongPad
 
 Offline songwriting notebook for Picoware (PicoCalc): lyrics, chord charts, guitar/bass/drum tab
-with playback, set lists, metronome, tuning notes, chord shapes, idea log. Plain JSON on the SD
-card, ChordPro and TXT export. Autosave every ~3 s of edits, plus a revision history (up to 20
-snapshots per song, restore is undoable).
+with playback, set lists, metronome, tuning notes, chord shapes, idea log. Chords and tabs sound
+like plucked strings and drums, not beeps. Plain JSON on the SD card, ChordPro and TXT export.
+Autosave every ~3 s of edits, plus a revision history (up to 20 snapshots per song, restore is
+undoable). Five example songs can be added from Settings.
 
 ![SongPad screens](docs/preview.png)
 
@@ -36,9 +37,10 @@ it short, so the menu never waits for it. Settings has Smooth / Quick / Off.
   Enter (or Space) starts **play-along**: a one-bar count-in, then the current lyric line is
   marked in time with the song's tempo. `+`/`-` set how many bars a line lasts (1, 2 or 4),
   `M` mutes the click, Up/Down jump the marker a line if you drift.
-- **Tabs**: guitar, bass and drums. **Space plays the tab** from the current bar through the
-  speakers (the two speakers carry the lowest and highest note; hammer-ons, pull-offs and slides
-  sound as two notes). In drum tabs Enter places a hit. "Play" is also in a tab's options.
+- **Tabs**: guitar, bass and drums. **Space plays the tab** from the current bar: plucked notes
+  for guitar and bass (the lowest and highest note of each step; hammer-ons, pull-offs and slides
+  sound as two notes), drum hits for drum tabs, and the playhead follows along. In drum tabs
+  Enter places a hit. "Play" is also in a tab's options.
 - **Song** blade: title, key, mode, tempo, capo and time (changed in place with the arrows),
   metronome at the song's tempo, chord shapes in its key, **Song stats** (sections, lines, words,
   chords used), Add to a set, Export.
@@ -55,8 +57,9 @@ Remove. Songs shown from a set are read-only. Deleting a song removes it from ev
 
 - **Chord helper**: the seven chords of any key, common progressions, capo maths.
 - **Chord shapes**: fingering diagrams. Left/Right flips chords, `V` flips between voicings
-  (open shape, then the movable shapes up the neck), Enter strums it, `+`/`-` set a capo and the
-  screen shows the shape you actually finger, `M` minor, `S` 7ths.
+  (open shape, then the movable shapes up the neck), Enter strums it (each voicing has its own
+  sound), `+`/`-` set a capo and the screen shows the shape you actually finger, `M` minor,
+  `S` 7ths.
 - **Tuning notes**: plays the pitch each string should be at, to tune by ear. Standard, Drop D,
   half step down, Open G, DADGAD and bass. Enter sounds a string, `A` all of them in turn,
   `O` changes the octave (small speakers carry the higher octaves better).
@@ -67,7 +70,27 @@ Remove. Songs shown from a set are read-only. Deleting a song removes it from ev
 ## Settings
 
 Animation (Smooth / Quick / Off), Theme (Classic / Ocean / Ember), Menu sounds, Metronome click,
-and **About**, which shows free memory and how long one screen redraw takes on this device.
+Instrument sounds (On / Off), **Add example songs**, and **About**, which shows free memory, how
+long one screen redraw takes on this device and how long a sound takes to start.
+
+## Instrument sounds
+
+Strums, tab notes and drum hits are small WAV files in `apps/spad/snd/`: one strummed chord per
+chord shape (181), one plucked note per pitch (49) and nine drum hits. They are not recordings:
+`tools/make_sounds.py` builds them from a string model (a burst of noise circling a delay line
+one string-period long, with a filter that wears the brightness away, as on a real string). The
+files are generated, so they are not in git; `tools/install-to-sd.sh` builds them when they are
+missing (about 5 seconds, 18 MB). The PicoCalc plays up to four at once on its second processor
+core, so a note starts and the app carries on. Without the files, or with Instrument sounds
+switched off, everything falls back to plain tones. The metronome and tuning notes stay as tones.
+
+## Example songs
+
+Settings > Add example songs puts five traditional tunes in the song list, one in every time
+signature the app knows: Amazing Grace (3/4, with its melody as a guitar tab), Auld Lang Syne
+(4/4), Drunken Sailor (2/4, with a drum tab), Greensleeves (6/8) and Wayfaring Stranger (4/4).
+A title that is already in the list is skipped, so it is safe to run twice. They are ordinary
+songs: edit, transpose or delete them like your own.
 
 ## Files
 
@@ -77,8 +100,15 @@ and **About**, which shows free memory and how long one screen redraw takes on t
   - `scr_*.py` - one file per editor screen, loaded only while that screen is open (the two most
     recent stay in memory), which keeps RAM free for songs
   - `blades.py`, `shapes.py`, `theory.py`, `tabs.py`, `fmt.py`, `store.py` - pure logic, host-tested
+  - `examples.py` - the example songs, loaded only while they are being added
+  - `snd/` - instrument sounds (generated by `tools/make_sounds.py`)
 - On the card: `/picoware/songpad/` holds `index.json`, `settings.json`, `sets.json` and a folder
-  per song. `tools/install-to-sd.sh` copies the app to a mounted card and never touches songs.
+  per song. `tools/install-to-sd.sh` copies the app and its sounds to a mounted card
+  (`--examples` also adds the example songs). It never edits or deletes songs.
+- `tools/card.py heal` (run by the installer): a folder the PicoCalc creates itself is only half
+  set up by current firmware and can break once it holds more than 7 files; folders made by a
+  computer are fine. `heal` copies the song data to `backups/`, checks it, and writes it back so
+  every folder is computer-made. It changes nothing unless every check passes.
 - Colors are picked from the 256 the PicoCalc screen can really show (`blades.snap`), so the
   simulator and the device look the same.
 
@@ -86,5 +116,8 @@ and **About**, which shows free memory and how long one screen redraw takes on t
 
 - `python3 -I -m unittest discover -s tests` - logic tests, plus static checks of the screen code
   (undefined names, missing attributes, key hints that would not fit the hint bar).
+  The sound tests check that every modelled string is in tune and every chord shape has a file.
 - `tests/scripts/sim.sh tour` - walks every screen in the Picoware desktop simulator from an
   empty card and fails on any error (`PICOWARE=/path/to/picoware` if it is not next to this repo).
+- `tests/scripts/sim.sh sound` - adds the example songs, then strums and plays tabs with the
+  instrument sounds.
