@@ -95,8 +95,8 @@ def key(a, b):
     elif b == BUTTON_MINUS:
         a.ccapo, a.shv = max(0, a.ccapo - 1), 0
     elif b == BUTTON_SPACE or b in SELECT:
-        vs = current(a)[3]
-        if vs and not a.strum(vs[a.shv % len(vs)], a.ccapo):
+        _ch, name, _fing, vs = current(a)
+        if vs and not a.strum(vs[a.shv % len(vs)], a.ccapo, alt=shapes.shape(name)):
             a.flash("No sound on this device")
     elif b == BUTTON_BACK:
         a.back()

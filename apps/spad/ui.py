@@ -6,7 +6,8 @@ from picoware.system.buttons import (
     BUTTON_0, BUTTON_1, BUTTON_2, BUTTON_3, BUTTON_4, BUTTON_5, BUTTON_6, BUTTON_7, BUTTON_8, BUTTON_9,
 )
 
-VERSION = "1.2"
+VERSION = "1.3"
+SND = "/picoware/apps/spad/snd/"  # instrument sounds (tools/make_sounds.py)
 SELECT = (BUTTON_CENTER, BUTTON_OK, BUTTON_ENTER)
 DIGITS = {BUTTON_0: 0, BUTTON_1: 1, BUTTON_2: 2, BUTTON_3: 3, BUTTON_4: 4,
           BUTTON_5: 5, BUTTON_6: 6, BUTTON_7: 7, BUTTON_8: 8, BUTTON_9: 9}

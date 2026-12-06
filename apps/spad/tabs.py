@@ -3,7 +3,7 @@ from spad import theory
 
 GUITAR_MIDI = (64, 59, 55, 50, 45, 40)  # row 0 = high e ... row 5 = low E
 BASS_MIDI = (43, 38, 33, 28)
-# Drums have no real samples: each piece gets a pitch so a pattern is recognisable.
+# Without the instrument sounds each drum gets a pitch so a pattern is recognisable.
 DRUM_HZ = {"BD": 98, "FT": 131, "T2": 165, "T1": 196, "SD": 262,
            "CC": 2637, "Rd": 3136, "Hf": 3520, "HH": 4186}
 GUITAR = ("e", "B", "G", "D", "A", "E")
@@ -143,6 +143,44 @@ def frets(tok):
             cur = ""
     if cur:
         out.append(int(cur))
+    return out
+
+
+# Which drums are heard when one step hits more than three (4 sounds play at a time).
+DRUM_PICK = ("BD", "SD", "HH", "CC", "Rd", "T1", "T2", "FT", "Hf")
+
+
+def _stems(midis):
+    """Lowest and highest note of a step as sound-file names (pitches n40..n88 exist)."""
+    lo, hi = min(midis), max(midis)
+    return tuple("n%d" % max(40, min(88, m)) for m in ((lo,) if lo == hi else (lo, hi)))
+
+
+def step_notes(t, bar, step):
+    """What one step sounds like with the instrument sounds: a list of tuples of
+    sound-file names to start together ('n52' = that note, 'dbd' = bass drum).
+    Two tuples = a hammer-on, pull-off or slide. [] = silence. Guitar sounds at
+    its real pitch, bass an octave up so small speakers can carry it."""
+    b = t["bars"][bar]
+    if t["inst"] == "drums":
+        hits = [r for r in DRUM_PICK if r in t["rows"] and b[r][step] != "-"]
+        return [tuple("d" + r.lower() for r in hits[:3])] if hits else []
+    bass = t["inst"] == "bass"
+    base = BASS_MIDI if bass else GUITAR_MIDI
+    up = 12 if bass else 0
+    first, last = [], []
+    for st, row, tok in b["n"]:
+        if st != step or row >= len(base):
+            continue
+        fr = frets(tok)
+        if fr:
+            first.append(base[row] + up + fr[0])
+            last.append(base[row] + up + fr[-1])
+    if not first:
+        return []
+    out = [_stems(first)]
+    if last != first:
+        out.append(_stems(last))
     return out
 
 

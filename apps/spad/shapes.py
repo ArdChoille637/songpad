@@ -61,6 +61,12 @@ def freqs(frets, octave=1):
     return [theory.midi_hz(OPEN_MIDI[i] + f + 12 * octave) for i, f in enumerate(frets) if f >= 0]
 
 
+def stem(frets):
+    """File name (no extension) of a shape's strum sound: 's' + one character per
+    string, 'x' for a string that is not played. (3,2,0,0,0,3) -> 's320003'."""
+    return "s" + "".join("x" if f < 0 else "0123456789abcdefghijklmnop"[f] for f in frets)
+
+
 def notes(frets):
     """Pitch classes a shape sounds, low string first."""
     return [(TUNING[i] + f) % 12 for i, f in enumerate(frets) if f >= 0]

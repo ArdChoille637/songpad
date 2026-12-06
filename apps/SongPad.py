@@ -28,6 +28,7 @@ def stop(view_manager) -> None:
     from gc import collect
     try:
         if _app is not None:
+            _app.hush()
             _app.flush(True, "closed app")
     except Exception:
         pass
