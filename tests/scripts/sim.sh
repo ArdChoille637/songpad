@@ -1,0 +1,39 @@
+#!/bin/sh
+# Run a key script (tests/scripts/NAME.dsl) through the Picoware desktop simulator,
+# starting from an empty SongPad folder, and save the last screen as NAME.png.
+#   usage: tests/scripts/sim.sh tour [out_dir]
+#   PICOWARE=/path/to/picoware   (default: a "picoware" folder next to this repo)
+# The simulator's own saved songs are set aside first and put back afterwards.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+pw=${PICOWARE:-$repo/../picoware}
+name=$1
+out=${2:-${TMPDIR:-/tmp}/songpad-sim}
+mkdir -p "$out"
+data="$pw/simulator/sdcard/picoware/songpad"
+keep="$out/songpad-data-before"
+if [ -e "$keep" ]; then
+    echo "Found $keep from an earlier run. Move it back to $data first."
+    exit 1
+fi
+[ -e "$data" ] && mv "$data" "$keep"
+restore() {
+    rm -rf "$data"
+    if [ -e "$keep" ]; then mv "$keep" "$data"; fi
+}
+trap restore EXIT
+python3 -I "$here/gen.py" "$here/$name.dsl" > "$out/$name.txt"
+frames=$(awk '$1=="wait"{f+=$2} $1=="keys"{f+=1} END{print f+40}' "$out/$name.txt")
+(cd "$pw" && sh tools/run-micropython-desktop.sh --headless --audio silent --network offline \
+    --board picocalc-pico2w --apps-source "$repo/apps" --app SongPad \
+    --script "$out/$name.txt" --frames "$frames" --screenshot "$out/$name.bmp") > "$out/$name.log" 2>&1
+if grep -n "Traceback\|Error\|\[SongPad\]" "$out/$name.log"; then
+    echo "FAILED: see $out/$name.log"
+    exit 1
+fi
+if command -v sips >/dev/null; then
+    sips -s format png "$out/$name.bmp" --out "$out/$name.png" >/dev/null
+fi
+cp -R "$data" "$out/$name-data" 2>/dev/null || true
+echo "ok: $name ($frames frames), last screen in $out/$name.png"

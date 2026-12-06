@@ -1,5 +1,6 @@
 # Plain-JSON song storage on the SD card. `st` is picoware's Storage (or a fake in tests).
 ROOT = "/picoware/songpad"
+DEFAULTS = {"anim": "smooth", "theme": 0, "uisound": 0, "click": 1}
 
 
 def _js():
@@ -79,6 +80,46 @@ class Store:
     def _save_index(self, idx):
         self.write_json(self.root + "/index.json", idx)
 
+    def songs(self):
+        """Index in display order: pinned songs first, then oldest to newest."""
+        idx = self.index()
+        return [e for e in idx if e.get("p")] + [e for e in idx if not e.get("p")]
+
+    def set_pin(self, sid, on):
+        idx = self.index()
+        for e in idx:
+            if e["id"] == sid:
+                if on:
+                    e["p"] = 1
+                else:
+                    e.pop("p", None)
+        self._save_index(idx)
+
+    # ---- settings + setlists (single files: no folders made on the device) ----
+    def settings(self):
+        cfg = dict(DEFAULTS)
+        got = self.read_json(self.root + "/settings.json", {})
+        if isinstance(got, dict):
+            cfg.update(got)
+        return cfg
+
+    def save_settings(self, cfg):
+        return self.write_json(self.root + "/settings.json", cfg)
+
+    def sets(self):
+        got = self.read_json(self.root + "/sets.json", [])
+        return got if isinstance(got, list) else []
+
+    def save_sets(self, sets):
+        return self.write_json(self.root + "/sets.json", sets)
+
+    def new_set(self, name):
+        sets = self.sets()
+        st = {"id": "l" + _rid(2), "name": name or "Set", "songs": []}
+        sets.append(st)
+        self.save_sets(sets)
+        return st
+
     def new_song(self, title, key="C", mode="major"):
         idx = self.index()
         sid = "s" + _rid()
@@ -125,6 +166,11 @@ class Store:
         self.st.remove(d + "/song.json")
         self.st.rmdir(d)
         self._save_index([e for e in self.index() if e["id"] != sid])
+        sets = self.sets()
+        if any(sid in st["songs"] for st in sets):
+            for st in sets:
+                st["songs"] = [x for x in st["songs"] if x != sid]
+            self.save_sets(sets)
 
     def duplicate_song(self, sid):
         """Copy a song with its sections and tabs (not its history). Returns the copy."""

@@ -116,3 +116,22 @@ def to_text(song, sections, tabs_by_id, semis=0):
         o.append("-- %s --" % t.get("name", t["inst"]))
         o.append(tabs.to_ascii(t, 80))
     return "\n".join(o) + "\n"
+
+
+def stats(song, secs):
+    """Counts for the Song blade, as the song is performed (repeats count again)."""
+    lines = words = 0
+    chords = []
+    for sid in song["order"]:
+        sc = secs.get(sid)
+        if not sc:
+            continue
+        for ln in sc.get("lines", []):
+            if ln.get("t", "").strip():
+                lines += 1
+                words += len(ln["t"].split())
+            for _off, ch in ln.get("c", []):
+                if ch not in chords:
+                    chords.append(ch)
+    return {"sections": len(set(song["order"])), "parts": len(song["order"]),
+            "lines": lines, "words": words, "chords": chords, "tabs": len(song.get("tabs", []))}
