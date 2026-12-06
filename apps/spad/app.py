@@ -58,6 +58,7 @@ class App:
         self.bscroll = {}
         self.pop = None      # open popup: {"t": title, "i": [(label, fn)], "s": sel}
         self.fedit = False   # Song blade: changing a field's value with the arrows
+        self.anim = ("intro", 0, 0)  # running animation: (kind, from_blade, step) or None
         self.stack = []
         self.sel = 0
         self.scroll = 0
@@ -87,6 +88,11 @@ class App:
         self.beat_at = 0
         self.running = False
         self.taps = []
+        self.sig = "4/4"
+        self.sound = True      # metronome click wanted
+        self.sound_ok = True   # False once we learn this device cannot play it
+        self.notes = None
+        self.sh = 0            # chord shapes: which of the 7 chords is shown
         # chord helper
         self.ck = 0
         self.cminor = False
@@ -100,19 +106,50 @@ class App:
     def t(self, pos, text, color, size=F_BODY):
         self.d.text(pos, text, color, size)
 
-    def begin(self, title, hint=""):
+    def accent(self):
+        """Color of the blade we are in (editors inherit it from the blade they came from)."""
+        return self.blade()[2]
+
+    def header(self, x, w, title, col, right=""):
+        """Glossy title band: lighter top half, bright top edge, dark bottom edge."""
         d = self.d
-        d.erase()
-        d.fill_rectangle(V(0, 0), V(self.W, self.top_h), TFT_BLUE)
-        self.t(V(4, 3), title[: self.bcols - 1], FG, F_BIG)
+        d.fill_rectangle(V(x, 0), V(w, self.top_h), col)
+        d.fill_rectangle(V(x, 0), V(w, self.top_h // 2), bl.shade(col, 114))
+        d.fill_rectangle(V(x, 0), V(w, 1), bl.shade(col, 155))
+        d.fill_rectangle(V(x, self.top_h - 2), V(w, 2), bl.shade(col, 55))
+        hcw = self.W // self.hcols
+        room = w - 12 - (len(right) * hcw + 8 if right else 0)
+        title = title[: max(0, room // self.bcw)]
+        if title:
+            self.t(V(x + 7, 4), title, bl.shade(col, 40), F_BIG)  # soft drop shadow
+            self.t(V(x + 6, 3), title, FG, F_BIG)
+        if right:
+            self.t(V(x + w - len(right) * hcw - 6, (self.top_h - 8) // 2), right,
+                   bl.shade(col, 175), F_HINT)
+
+    def hintbar(self, text):
+        d = self.d
+        y = self.H - self.hint_h
+        d.fill_rectangle(V(0, y), V(self.W, self.hint_h), bl.BAR)
+        d.fill_rectangle(V(0, y), V(self.W, 1), bl.shade(self.accent(), 70))
+        self.t(V(4, y + 3), text[: self.hcols - 1], bl.BARTEXT, F_HINT)
+
+    def toast(self, x, w):
+        """Status message as a small card at the bottom of columns x..x+w."""
+        if not self.msg:
+            return
+        d, col = self.d, self.accent()
+        y = self.bottom() - self.lh - 4
+        d.fill_rectangle(V(x + 4, y), V(w - 8, self.lh + 4), bl.shade(col, 40))
+        d.fill_rectangle(V(x + 4, y), V(3, self.lh + 4), col)
+        self.t(V(x + 12, y + 2), self.msg[: (w - 22) // self.cw], FG)
+
+    def begin(self, title, hint=""):
+        self.d.erase()
+        self.header(0, self.W, title, self.accent())
         if hint:
-            y = self.H - self.hint_h
-            d.fill_rectangle(V(0, y), V(self.W, self.hint_h), DIM)
-            self.t(V(3, y + 2), hint[: self.hcols - 1], HI, F_HINT)
-        if self.msg:
-            y = self.bottom() - self.lh
-            d.fill_rectangle(V(0, y - 2), V(self.W, self.lh + 2), BG)
-            self.t(V(4, y), self.msg[: self.cols - 1], TFT_YELLOW)
+            self.hintbar(hint)
+        self.toast(0, self.W)
 
     def end(self):
         if self.pop:
@@ -127,28 +164,45 @@ class App:
     def body_rows(self, top=None, lh=None):
         top = self.body_top if top is None else top
         lh = self.lh if lh is None else lh
-        reserve = self.lh + 2 if self.msg else 0
+        reserve = self.lh + 6 if self.msg else 0
         return max(1, (self.bottom() - reserve - top) // lh)
 
-    def list_view(self, items, top=None, big=True, x=0, w=None, hi=TFT_BLUE):
+    def sel_bar(self, x, y, w, h, col):
+        """Selection highlight: soft corners, a bright top edge and a white tick."""
+        d = self.d
+        d.fill_rectangle(V(x + 1, y), V(w - 2, h), col)
+        d.fill_rectangle(V(x, y + 1), V(w, h - 2), col)
+        d.fill_rectangle(V(x + 1, y), V(w - 2, 1), bl.shade(col, 145))
+        d.fill_rectangle(V(x, y + 3), V(3, h - 6), FG)
+
+    def list_view(self, items, top=None, big=True, x=0, w=None, hi=None, chev=False):
         """Draw a scrolling selectable list (big font for menus) in columns x..x+w."""
         top = self.body_top if top is None else top
         w = self.W - x if w is None else w
+        hi = self.accent() if hi is None else hi
         lh = self.blh if big else self.lh + 4
         size, cw = (F_BIG, self.bcw) if big else (F_BODY, self.cw)
-        cols = w // cw
+        cols = (w - 22) // cw - (2 if chev else 0)
         rows = self.body_rows(top, lh)
         self.scroll = bl.scroll_for(self.sel, self.scroll, rows)
         pad = 3 if big else 2
+        plus = bl.shade(hi, 170)
         for i in range(self.scroll, min(len(items), self.scroll + rows)):
             y = top + (i - self.scroll) * lh
+            new = items[i][:1] == "+"
             if i == self.sel:
-                self.d.fill_rectangle(V(x, y), V(w, lh), hi)
-            self.t(V(x + 8, y + pad), items[i][: cols - 2], FG, size)
-        if len(items) > rows:  # scroll indicator
-            h = max(8, (self.bottom() - top) * rows // len(items))
-            y = top + (self.bottom() - top - h) * self.scroll // max(1, len(items) - rows)
-            self.d.fill_rectangle(V(x + w - 3, y), V(3, h), DIM)
+                self.sel_bar(x + 3, y, w - 9, lh, hi)
+            self.t(V(x + 12, y + pad), items[i][:cols],
+                   FG if i == self.sel or not new else plus, size)
+            if chev and not new:
+                self.t(V(x + w - cw - 12, y + pad), ">",
+                       FG if i == self.sel else bl.MUTED, size)
+        if len(items) > rows:  # scroll bar: dim track, accent thumb
+            span = self.bottom() - top
+            h = max(8, span * rows // len(items))
+            y = top + (span - h) * self.scroll // max(1, len(items) - rows)
+            self.d.fill_rectangle(V(x + w - 4, top), V(2, span), bl.BAR)
+            self.d.fill_rectangle(V(x + w - 4, y), V(2, h), hi)
 
     def flash(self, text):
         self.msg = text
@@ -221,6 +275,7 @@ class App:
         self.last_snap = self.now()
         self.secs = self.store.load_sections(s)
         self.bpm = s.get("tempo", 100)
+        self.sig = s.get("time", "4/4") if s.get("time") in self.SIGS else "4/4"
         for k in [k for k in self.bsel if k.startswith("song:")]:
             del self.bsel[k]
         for k in [k for k in self.bscroll if k.startswith("song:")]:
@@ -297,6 +352,13 @@ class App:
         if self.mode == "ask":
             self.run_ask(b)
             return
+        if self.mode == "blades" and self.anim:
+            if b == -1:  # play the next animation frame
+                kind, a, step = self.anim
+                self.anim = (kind, a, step + 1) if step + 1 < self.ANIM else None
+                self.draw_blades()
+                return
+            self.anim = None  # a key press skips the rest of the animation
         if self.mode == "metro":
             self.metro_tick()
         if b == -1:
@@ -344,21 +406,26 @@ class App:
 
     def draw_pop(self):
         p, d = self.pop, self.d
-        col = self.blade()[2] if self.mode == "blades" else TFT_BLUE
-        lh = self.lh + 6
+        col = self.accent()
+        lh = self.lh + 7
         n = len(p["i"])
-        x, w = 18, self.W - 36
-        h = self.lh + 12 + n * lh + 6
+        x, w = 22, self.W - 44
+        th = self.lh + 9  # title band
+        h = th + 6 + n * lh + 6
         y = max(6, (self.bottom() - h) // 2)
-        d.fill_rectangle(V(x - 3, y - 3), V(w + 6, h + 6), col)
+        d.fill_rectangle(V(x + 5, y + 5), V(w, h), bl.EDGE)                # drop shadow
+        d.fill_rectangle(V(x - 1, y - 1), V(w + 2, h + 2), bl.shade(col, 60))
         d.fill_rectangle(V(x, y), V(w, h), bl.PANEL)
-        cols = w // self.cw
-        self.t(V(x + 8, y + 5), p["t"][: cols - 2], HI)
+        d.fill_rectangle(V(x, y), V(w, th), col)
+        d.fill_rectangle(V(x, y), V(w, th // 2), bl.shade(col, 114))
+        d.fill_rectangle(V(x, y + th - 1), V(w, 1), bl.shade(col, 55))
+        cols = (w - 24) // self.cw
+        self.t(V(x + 8, y + 5), p["t"][:cols], FG)
         for k in range(n):
-            yy = y + self.lh + 12 + k * lh
+            yy = y + th + 6 + k * lh
             if k == p["s"]:
-                d.fill_rectangle(V(x + 4, yy - 2), V(w - 8, lh), col)
-            self.t(V(x + 12, yy + 1), p["i"][k][0][: cols - 3], FG)
+                self.sel_bar(x + 5, yy, w - 10, lh - 1, col)
+            self.t(V(x + 14, yy + 3), p["i"][k][0][:cols], FG)
 
     # ================================================================ BLADES
     # Xbox 360 style: a row of colored blades. Left/Right flips between blades,
@@ -369,7 +436,7 @@ class App:
     SONG_BLADES = (("lyrics", "Lyrics", bl.GREEN), ("chart", "Chart", bl.ORANGE),
                    ("tabs", "Tabs", bl.BLUE), ("info", "Song", bl.PURPLE),
                    ("history", "History", bl.GREY))
-    TOOLS = (("Chord helper", "chords"), ("Metronome", "metro"))
+    TOOLS = (("Chord helper", "chords"), ("Chord shapes", "shapes"), ("Metronome", "metro"))
     BIG_LISTS = ("songs", "tools", "lyrics", "tabs")
 
     def blade_set(self):
@@ -402,7 +469,8 @@ class App:
         if bid == "tabs":
             return ["+ New tab"] + self.tab_items()
         if bid == "info":
-            return self.info_rows() + ["Metronome at song tempo", "Export ChordPro + TXT"]
+            return self.info_rows() + ["Metronome at song tempo", "Chord shapes in this key",
+                                       "Export ChordPro + TXT"]
         if bid == "history":
             return ["+ Save checkpoint"] + [self.rev_label(r) for r in self.revs]
         return []  # about, chart: drawn as a page, not a list
@@ -417,70 +485,107 @@ class App:
             return "L/R blade  Enter full chart + transpose  " + back
         return "L/R blade  Up/Dn  Enter open  Space opts  " + back
 
+    ANIM = 4  # frames in a blade flip / the intro slide
+    COUNT = {"songs": "song", "ideas": "idea", "lyrics": "section", "tabs": "tab",
+             "history": "save"}
+    EMPTY = {"songs": "No songs yet. Press Enter to start your first one.",
+             "ideas": "Catch a line or a title here before it gets away.",
+             "lyrics": "Press Enter to add a verse and start writing.",
+             "tabs": "Press Enter to add a guitar, bass or drum tab.",
+             "history": "Checkpoints you save will show up here."}
+
+    def spine(self, x, w, b, bot):
+        """A closed blade: dimmed color, lit left edge, shadowed right edge, name down the side."""
+        d, c = self.d, b[2]
+        d.fill_rectangle(V(x, 0), V(w, bot), bl.shade(c, 82))
+        d.fill_rectangle(V(x, 0), V(1, bot), bl.shade(c, 140))
+        d.fill_rectangle(V(x + w - 2, 0), V(2, bot), bl.shade(c, 40))
+        y = 8
+        for ch in b[1].upper():
+            if y + self.ch > bot:
+                break
+            self.t(V(x + (w - self.cw) // 2, y), ch, FG)
+            y += self.ch + 1
+
     def draw_blades(self):
         d = self.d
         bs = self.blade_set()
         bid, name, col = self.blade()
-        bot = self.bottom()
+        bot = self.H - self.hint_h
+        n = len(bs)
         d.erase()
+        ox = 0
+        if self.anim and self.anim[0] == "flip":
+            rects = bl.slide(n, self.anim[1], self.bi, self.W, self.anim[2], self.ANIM)
+        else:
+            rects = bl.layout(n, self.bi, self.W)
+            if self.anim:  # intro: the whole row slides in from the right
+                ox = self.W * (self.ANIM - self.anim[2]) // self.ANIM
         ax, aw = 0, self.W
-        for i, x, w in bl.layout(len(bs), self.bi, self.W):
+        for i, x, w in rects:
+            x += ox
+            if x >= self.W:
+                continue
+            w = min(w, self.W - x)
+            if w <= bl.SPINE + 2:
+                self.spine(x, w, bs[i], bot)
+                continue
+            # an open blade, or one caught mid-slide
+            self.header(x, w, bs[i][1] if w > 96 and not ox else "", bs[i][2])
+            d.fill_rectangle(V(x, self.top_h), V(w, bot - self.top_h), bl.PANEL)
+            d.fill_rectangle(V(x + w - 1, 0), V(1, bot), bl.EDGE)
             if i == self.bi:
                 ax, aw = x, w
-                continue
-            d.fill_rectangle(V(x, 0), V(w, bot), bs[i][2])
-            d.fill_rectangle(V(x + w - 1, 0), V(1, bot), bl.EDGE)
-            y = 8
-            for c in bs[i][1].upper():  # spine label, one letter per row
-                if y + self.ch > bot:
-                    break
-                self.t(V(x + (w - self.cw) // 2 + 1, y), c, FG)
-                y += self.ch + 1
-        d.fill_rectangle(V(ax, 0), V(aw, self.top_h), col)
-        d.fill_rectangle(V(ax, self.top_h), V(aw, bot - self.top_h), bl.PANEL)
-        self.t(V(ax + 6, 3), name, FG, F_BIG)
+        self.hintbar(self.blade_hint(bid))
+        if self.anim:  # content appears when the blade has settled
+            self.end()
+            return
+        items = self.blade_items(bid)
+        if bid in self.COUNT:
+            c = len(items) - 1
+            self.header(ax, aw, name, col, "%d %s%s" % (c, self.COUNT[bid], "" if c == 1 else "s"))
         hcw = self.W // self.hcols
         if self.song:
             s = self.song
             ctx = "%s  %s %s  %d bpm" % (s["title"], s["key"], s["mode"], s["tempo"])
         else:
             ctx = "SongPad"
-        self.t(V(ax + 8, self.top_h + 4), ctx[: aw // hcw - 2], DIM, F_HINT)
-        top = self.top_h + self.hint_h + 6
-        hy = self.H - self.hint_h
-        d.fill_rectangle(V(0, hy), V(self.W, self.hint_h), DIM)
-        self.t(V(3, hy + 2), self.blade_hint(bid)[: self.hcols - 1], HI, F_HINT)
-        cols = (aw - 16) // self.cw
+        self.t(V(ax + 12, self.top_h + 5), ctx[: (aw - 20) // hcw], bl.MUTED, F_HINT)
+        top = self.top_h + self.hint_h + 8
+        cols = (aw - 24) // self.cw
         if bid == "about":
             y = top + 4
             for line in ABOUT:
                 for part in bl.wrap(line, cols):
-                    self.t(V(ax + 8, y), part, FG)
+                    self.t(V(ax + 12, y), part, FG)
                     y += self.lh
+                y += 3
         elif bid == "chart":
             y = top
-            colr = {"h": HI, "c": TFT_YELLOW, "t": FG}
+            colr = {"h": bl.shade(col, 175), "c": TFT_YELLOW, "t": FG}
             for kind, text in self.chart_rows(cols):
-                if y + self.lh > bot - (self.lh + 2 if self.msg else 0):
+                if y + self.lh > self.bottom() - (self.lh + 6 if self.msg else 0):
                     break
-                self.t(V(ax + 8, y), text, colr[kind])
+                self.t(V(ax + 12, y), text, colr[kind])
                 y += self.lh
             if y == top:
-                self.t(V(ax + 8, y), "No sections yet", DIM)
+                self.t(V(ax + 12, y), "No sections yet", bl.MUTED)
         else:
-            items = self.blade_items(bid)
             k = self.bkey()
             self.sel = min(self.bsel.get(k, 0), max(0, len(items) - 1))
             self.scroll = self.bscroll.get(k, 0)
             if self.fedit and 1 <= self.sel <= 4:
                 items[self.sel] = "< " + items[self.sel] + " >"
-            self.list_view(items, top=top, big=bid in self.BIG_LISTS, x=ax, w=aw,
-                           hi=TFT_DARKGREY if self.fedit else col)
+            big = bid in self.BIG_LISTS
+            self.list_view(items, top=top, big=big, x=ax, w=aw,
+                           hi=bl.shade(col, 55) if self.fedit else col, chev=big)
             self.bscroll[k] = self.scroll
-        if self.msg:
-            y = bot - self.lh
-            d.fill_rectangle(V(ax, y - 2), V(aw, self.lh + 2), BG)
-            self.t(V(ax + 4, y), self.msg[: cols], TFT_YELLOW)
+            if len(items) == 1 and bid in self.EMPTY:
+                y = top + self.blh + 10
+                for part in bl.wrap(self.EMPTY[bid], cols):
+                    self.t(V(ax + 12, y), part, bl.MUTED)
+                    y += self.lh
+        self.toast(ax, aw)
         self.end()
 
     def key_blades(self, b):
@@ -495,6 +600,7 @@ class App:
         if b in (BUTTON_LEFT, BUTTON_RIGHT):
             nb = bl.move(self.bi, 1 if b == BUTTON_RIGHT else -1, len(bs))
             if nb != self.bi:
+                self.anim = ("flip", self.bi, 1)
                 self.bi = nb
                 self.msg = ""
                 if self.blade()[0] == "history":
@@ -558,6 +664,12 @@ class App:
             elif i == 5:
                 self.bpm = self.song["tempo"]
                 self.go("metro")
+            elif i == 6:
+                s = self.song
+                self.ck = KEYS.index(s["key"]) if s["key"] in KEYS else 0
+                self.cminor = s["mode"] == "minor"
+                self.sh = 0
+                self.go("shapes")
             else:
                 self.do_export()
         elif bid == "history":
@@ -580,6 +692,7 @@ class App:
             return [("Open", lambda: self.open_song(sid)),
                     ("Rename", lambda: self.ask("Song title", t,
                                                 lambda x: self.rename_song(sid, x), 40)),
+                    ("Duplicate", lambda: self.dup_song(sid)),
                     ("Delete", lambda: self.ask_confirm("Delete %s?" % t[:16],
                                                         lambda: self.del_song(sid)))]
         if bid == "lyrics":
@@ -596,7 +709,11 @@ class App:
             return [("Edit", lambda: self.edit_tab(k)),
                     ("Delete", lambda: self.ask_confirm("Delete tab?", lambda: self.del_tab(k)))]
         if bid == "ideas":
-            return [("View", lambda: self.show_idea(i - 1))]
+            k = i - 1
+            return [("View", lambda: self.show_idea(k)),
+                    ("Start a song from it", lambda: self.idea_to_song(k)),
+                    ("Delete", lambda: self.ask_confirm("Delete this idea?",
+                                                        lambda: self.del_idea(k)))]
         if bid == "history":
             seq = self.revs[i - 1]["seq"]
             return [("Restore", lambda: self.ask_confirm("Restore #%d?" % seq,
@@ -621,6 +738,32 @@ class App:
     def del_song(self, sid):
         self.store.delete_song(sid)
         self.bsel_set(max(0, self.bsel_get() - 1))
+
+    def dup_song(self, sid):
+        new = self.store.duplicate_song(sid)
+        if new:
+            self.bsel_set(len(self.store.index()))
+            self.flash("Copied as " + new["title"][:20])
+        else:
+            self.flash("Could not copy song")
+
+    def idea_to_song(self, k):
+        ideas = self.store.list_ideas()
+        if k >= len(ideas):
+            return
+        text = ideas[k]["text"]
+        s = self.store.new_song(text[:30])
+        sec = self.store.new_section(s, "verse")
+        sec["lines"][0]["t"] = text[:80]
+        self.store.save_section(s["id"], sec)
+        self.store.save_song(s)
+        self.open_song(s["id"])
+
+    def del_idea(self, k):
+        ideas = self.store.list_ideas()
+        if k < len(ideas):
+            self.store.delete_idea(ideas[k]["id"])
+            self.bsel_set(max(0, min(k + 1, len(ideas) - 1)))
 
     def add_idea(self, t):
         if t.strip():
@@ -743,7 +886,7 @@ class App:
             ln = sc["lines"][i]
             sel = i == self.line
             if sel:
-                d.fill_rectangle(V(0, y - 1), V(self.W, self.lh * 2), TFT_BLUE)
+                d.fill_rectangle(V(0, y - 1), V(self.W, self.lh * 2), bl.shade(self.accent(), 70))
             self.t(V(4, y), fmt.chord_row(ln)[: self.cols - 8], TFT_YELLOW)
             self.t(V(4, y + self.lh), ln["t"][: self.cols - 8], FG)
             self.t(V(self.W - 6 * self.cw, y + self.lh), "%ds" % sylls.line_syllables(ln["t"]), DIM)
@@ -880,7 +1023,7 @@ class App:
                 tok = tabs.get_cell(t, self.tbar, s, r)
                 cur = s == self.tstep and r == self.trow
                 if cur:
-                    d.fill_rectangle(V(x, y - 1), V(cw, rh), TFT_BLUE)
+                    d.fill_rectangle(V(x, y - 1), V(cw, rh), self.accent())
                 self.t(V(x + 2, ty), tok if tok else ("-" if not drums else "."), FG if tok else DIM)
             d.fill_rectangle(V(x0 - 3, y - 1), V(1, rh), DIM)
         if not drums:
@@ -966,36 +1109,75 @@ class App:
             self.tab_set("X")
 
     # ================================================================ METRONOME
+    SIGS = ("2/4", "3/4", "4/4", "6/8")
+    TEMPI = ((60, "Largo"), (76, "Adagio"), (108, "Andante"), (120, "Moderato"),
+             (156, "Allegro"), (176, "Vivace"), (999, "Presto"))
+
+    def beats(self):
+        return int(self.sig.split("/")[0])
+
+    def click(self, accent):
+        """Short beep on the beat (higher on beat 1). Turns itself off if there is no sound."""
+        if not self.sound:
+            return
+        try:
+            if self.notes is None:
+                # the native module, not picoware.system.audio: that wrapper's
+                # __setattr__ recurses forever on the desktop simulator
+                from audio import AudioNote
+                self.notes = (AudioNote(1760, 1760, 22), AudioNote(880, 880, 16))
+            a = self.vm.audio
+            if a is None:
+                raise OSError("no audio")
+            a.play_note(self.notes[0 if accent else 1])
+        except Exception as e:
+            print("[SongPad] metronome click off:", type(e).__name__, e)
+            self.sound = False
+            self.sound_ok = False
+
     def metro_tick(self):
         from time import ticks_ms, ticks_diff
         now = ticks_ms()
         if self.running and ticks_diff(now, self.beat_at) >= 60000 // self.bpm:
-            self.beat_at = now
-            self.beat = (self.beat + 1) % 4
+            self.beat_at = now  # stamp before the click so its length does not add drift
+            self.beat = (self.beat + 1) % self.beats()
+            self.click(self.beat == 0)
             self.dirty = True
-        elif self.running and ticks_diff(now, self.beat_at) > 90 and self.flashing:
-            self.dirty = True
-        self.flashing = self.running and ticks_diff(now, self.beat_at) < 90
-
-    flashing = False
 
     def draw_metro(self):
-        d = self.d
-        self.begin("Metronome", "Space start/stop  L/R +-5  Up/Dn +-1  T tap")
-        if self.running and self.flashing:
-            col = TFT_RED if self.beat == 0 else TFT_GREEN
-            d.fill_rectangle(V(0, self.top_h), V(self.W, self.bottom() - self.top_h), col)
+        d, col = self.d, self.accent()
+        self.begin("Metronome", "Spc go/stop  L/R 5  Up/Dn 1  T tap  B beats  M mute")
         hcw, hch = self.metrics(F_HUGE)
-        big = "%d BPM" % self.bpm
-        self.t(V((self.W - len(big) * hcw) // 2, self.H // 2 - hch), big, FG if not self.flashing else BG, F_HUGE)
-        sub = "beat %d" % (self.beat + 1) if self.running else "stopped"
-        self.t(V((self.W - len(sub) * self.bcw) // 2, self.H // 2 + 12), sub, DIM if not self.flashing else BG, F_BIG)
+        big = "%d" % self.bpm
+        y = self.body_top + 26
+        self.t(V((self.W - len(big) * hcw) // 2, y), big, FG, F_HUGE)
+        name = "Presto"
+        for top, nm in self.TEMPI:
+            if self.bpm < top:
+                name = nm
+                break
+        sub = "BPM  -  " + name
+        self.t(V((self.W - len(sub) * self.cw) // 2, y + hch + 8), sub, bl.MUTED)
+        # one dot per beat; the current beat lights up, beat 1 in white
+        n = self.beats()
+        gap = min(44, (self.W - 40) // n)
+        r = min(15, gap // 2 - 4)
+        x0 = (self.W - gap * (n - 1)) // 2
+        cy = y + hch + 70
+        for i in range(n):
+            on = self.running and i == self.beat
+            d.fill_circle(V(x0 + i * gap, cy), r + 2, bl.shade(col, 45))
+            d.fill_circle(V(x0 + i * gap, cy), r,
+                          (FG if i == 0 else col) if on else bl.BAR)
+        snd = "sound on" if self.sound else ("sound off" if self.sound_ok else "no sound here")
+        st = "%s    %s    %s" % (self.sig, "playing" if self.running else "stopped", snd)
+        self.t(V((self.W - len(st) * self.cw) // 2, cy + r + 26), st, bl.BARTEXT)
         self.end()
 
     def key_metro(self, b):
         if b == BUTTON_SPACE or b in SELECT:
             self.running = not self.running
-            self.beat = 3
+            self.beat = self.beats() - 1
             from time import ticks_ms
             self.beat_at = ticks_ms() - 60000 // self.bpm
         elif b == BUTTON_LEFT:
@@ -1006,6 +1188,13 @@ class App:
             self.bpm = min(260, self.bpm + 1)
         elif b == BUTTON_DOWN:
             self.bpm = max(30, self.bpm - 1)
+        elif b == BUTTON_B:
+            i = self.SIGS.index(self.sig) if self.sig in self.SIGS else 2
+            self.sig = self.SIGS[(i + 1) % len(self.SIGS)]
+            self.beat = self.beats() - 1
+        elif b == BUTTON_M:
+            if self.sound_ok:
+                self.sound = not self.sound
         elif b == BUTTON_T:
             from time import ticks_ms, ticks_diff
             now = ticks_ms()
@@ -1020,7 +1209,77 @@ class App:
             self.running = False
             if self.song:
                 self.song["tempo"] = self.bpm
+                self.song["time"] = self.sig
                 self.save_song()
+            self.back()
+
+    # ================================================================ CHORD SHAPES
+    def draw_shapes(self):
+        from spad import shapes
+        d, col = self.d, self.accent()
+        key = KEYS[self.ck]
+        mode = "minor" if self.cminor else "major"
+        ch = theory.diatonic(key, mode, self.sevenths)
+        self.sh %= 7
+        name = ch[self.sh]
+        self.begin("Shapes: %s %s" % (key, mode), "L/R chord  Up/Dn key  M minor  S 7ths  Back")
+        # the seven chords of the key across the top
+        y = self.body_top
+        cellw = (self.W - 8) // 7
+        for i, c in enumerate(ch):
+            x = 4 + i * cellw
+            if i == self.sh:
+                self.sel_bar(x, y - 3, cellw - 2, self.lh + 5, col)
+            self.t(V(x + 5, y + 2), c[: (cellw - 7) // (self.W // self.hcols)],
+                   FG if i == self.sh else bl.BARTEXT, F_HINT)
+        fr = shapes.shape(name)
+        hcw, hch = self.metrics(F_HUGE)
+        ny = y + self.lh + 26
+        self.t(V(12, ny), name[: 130 // hcw], FG, F_HUGE)
+        self.t(V(12, ny + hch + 8), "chord %s" % theory.ROMAN[self.sh], bl.MUTED)
+        if not fr:
+            self.t(V(12, ny + hch + 30), "No shape for this chord", bl.MUTED)
+            self.end()
+            return
+        self.t(V(12, ny + hch + 30), shapes.label(fr), bl.shade(col, 175))
+        self.t(V(12, ny + hch + 30 + self.lh), "E A D G B E", bl.MUTED)
+        # fretboard: 6 strings across, 5 frets down
+        gx, gy, sw, fh = 172, ny + 22, 24, 30
+        first = shapes.window(fr)
+        if first == 1:
+            d.fill_rectangle(V(gx - 1, gy - 4), V(5 * sw + 3, 5), FG)  # the nut
+        else:
+            self.t(V(gx - 5 * self.cw, gy + fh // 2 - 6), "%dfr" % first, bl.BARTEXT)
+        for k in range(6):
+            d.fill_rectangle(V(gx, gy + k * fh), V(5 * sw + 1, 1), bl.MUTED)
+        for s in range(6):
+            d.fill_rectangle(V(gx + s * sw, gy), V(2 if s < 3 else 1, 5 * fh), bl.BARTEXT)
+        for s, f in enumerate(fr):
+            x = gx + s * sw
+            if f < 0:
+                self.t(V(x - self.cw // 2 + 1, gy - 20), "x", bl.MUTED)
+            elif f == 0:
+                d.circle(V(x, gy - 13), 5, FG)
+            else:
+                cy = gy + (f - first) * fh + fh // 2
+                d.fill_circle(V(x, cy), 10, bl.shade(col, 150))
+                d.fill_circle(V(x, cy), 8, col)
+        self.end()
+
+    def key_shapes(self, b):
+        if b == BUTTON_LEFT:
+            self.sh = (self.sh - 1) % 7
+        elif b == BUTTON_RIGHT:
+            self.sh = (self.sh + 1) % 7
+        elif b == BUTTON_UP:
+            self.ck = (self.ck + 1) % len(KEYS)
+        elif b == BUTTON_DOWN:
+            self.ck = (self.ck - 1) % len(KEYS)
+        elif b == BUTTON_M:
+            self.cminor = not self.cminor
+        elif b == BUTTON_S:
+            self.sevenths = not self.sevenths
+        elif b == BUTTON_BACK:
             self.back()
 
     # ================================================================ CHORD HELPER
@@ -1028,7 +1287,7 @@ class App:
         key = KEYS[self.ck]
         mode = "minor" if self.cminor else "major"
         ch = theory.diatonic(key, mode, self.sevenths)
-        self.begin("Chords: %s %s" % (key, mode), "L/R key Up/Dn mode S 7ths +/- capo")
+        self.begin("Chords: %s %s" % (key, mode), "L/R key Up/Dn mode S 7ths +/- capo Enter shapes")
         y = self.body_top
         romans = theory.ROMAN
         for i, c in enumerate(ch):
@@ -1055,6 +1314,9 @@ class App:
             self.ccapo = min(12, self.ccapo + 1)
         elif b == BUTTON_MINUS:
             self.ccapo = max(0, self.ccapo - 1)
+        elif b in SELECT:
+            self.sh = 0
+            self.go("shapes")
         elif b == BUTTON_BACK:
             self.back()
 

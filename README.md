@@ -21,9 +21,20 @@ Home blades: **Songs · Ideas · Tools · About**. Opening a song swaps in its o
 The editors (lyric lines, tab, full chart, metronome, chord helper) keep their own keys,
 shown in the bar at the bottom.
 
+## Extras
+
+- **Chord shapes** (Tools, or "Chord shapes in this key" on a song's Song blade): guitar
+  fingering diagrams for the seven chords of any key, with 7ths. Left/Right flips chords.
+- **Metronome**: audible click (higher on beat 1), beat dots, 2/4 3/4 4/4 6/8 (`B`), mute (`M`),
+  tap tempo (`T`). Opened from a song, it saves tempo and time signature back to it.
+- **Song options** (Space or O): Open, Rename, Duplicate, Delete.
+- **Idea options**: View, Start a song from it, Delete.
+- Blade flips slide; lists show counts, empty-list tips and a scroll bar.
+
 ## Files
 
 - `apps/SongPad.py` - Picoware entry point (copy to `/sd/picoware/apps/`)
 - `apps/spad/` - helper modules (copy to `/sd/picoware/apps/spad/`)
+- `apps/spad/blades.py`, `shapes.py` - menu layout math and chord shapes (pure, host-tested)
 - `tests/` - `python3 -I -m unittest discover -s tests`
 - Simulator: `bash picoware/tools/run-micropython-desktop.sh --apps-source <repo>/apps --app SongPad`

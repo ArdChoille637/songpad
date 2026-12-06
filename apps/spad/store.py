@@ -126,6 +126,29 @@ class Store:
         self.st.rmdir(d)
         self._save_index([e for e in self.index() if e["id"] != sid])
 
+    def duplicate_song(self, sid):
+        """Copy a song with its sections and tabs (not its history). Returns the copy."""
+        src = self.load_song(sid)
+        if not src:
+            return None
+        new = self.new_song((src["title"] + " copy")[:40], src.get("key", "C"), src.get("mode", "major"))
+        for k in ("tempo", "time", "capo", "tags"):
+            if k in src:
+                new[k] = src[k]
+        new["order"] = list(src["order"])  # same ids, new folder: repeats stay repeats
+        for cid in set(src["order"]):
+            sec = self.load_section(sid, cid)
+            if sec:
+                self.save_section(new["id"], sec)
+        new["tabs"] = []
+        for tid in src["tabs"]:
+            t = self.load_tab(sid, tid)
+            if t:
+                self.save_tab(new["id"], t)
+                new["tabs"].append(tid)
+        self.save_song(new)
+        return new
+
     # ---- sections / tabs --------------------------------------------
     def new_section(self, song, typ="verse"):
         sid = "c" + _rid(2)
@@ -245,6 +268,18 @@ class Store:
         items = self.read_json(f, [])
         items.append({"id": "i" + _rid(2), "ts": ts, "text": text})
         self.write_json(f, items)
+
+    def delete_idea(self, idea_id):
+        for n in self.st.listdir(self.root + "/ideas"):
+            if not n.startswith("ideas-"):
+                continue
+            f = "%s/ideas/%s" % (self.root, n)
+            items = self.read_json(f, [])
+            keep = [i for i in items if i.get("id") != idea_id]
+            if len(keep) != len(items):
+                self.write_json(f, keep)
+                return True
+        return False
 
     def list_ideas(self):
         """Newest first across all month files."""
