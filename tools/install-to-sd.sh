@@ -22,4 +22,5 @@ if [ "$1" = "--examples" ]; then
     python3 tools/card.py examples "$SD"
 fi
 find "$SD/picoware/songpad" -name '._*' -delete 2>/dev/null || true
+python3 tools/card.py list "$SD"
 sync && diskutil eject "$SD" && echo "SongPad installed - card ejected"
