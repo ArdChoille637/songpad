@@ -3,6 +3,7 @@
 
     python3 tools/card.py heal /Volumes/PICOCALC       rebuild folders the PicoCalc made
     python3 tools/card.py examples /Volumes/PICOCALC   add the example songs
+    python3 tools/card.py list /Volumes/PICOCALC       show the songs on the card
 
 Why "heal": a folder that the PicoCalc itself creates is only half set up by its
 firmware and can break once it holds more than 7 files. Folders created by a computer
@@ -172,15 +173,27 @@ def examples(card):
     return 0
 
 
+def songs(card):
+    from spad.store import Store
+    st = Store(Disk(card))
+    idx = st.songs()
+    print("songs on the card (%d): %s" % (len(idx), ", ".join(e["t"] for e in idx) or "none"))
+    missing = [e["t"] for e in idx if not st.load_song(e["id"])]
+    if missing:
+        print("!! listed but not readable:", ", ".join(missing))
+        return 2
+    return 0
+
+
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("heal", "examples"):
+    if len(argv) != 2 or argv[0] not in ("heal", "examples", "list"):
         print(__doc__)
         return 1
     card = argv[1].rstrip("/")
     if not os.path.isdir(os.path.join(card, "picoware")):
         print("no picoware folder on", card)
         return 1
-    return heal(card) if argv[0] == "heal" else examples(card)
+    return {"heal": heal, "examples": examples, "list": songs}[argv[0]](card)
 
 
 if __name__ == "__main__":
