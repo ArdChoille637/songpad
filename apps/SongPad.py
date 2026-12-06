@@ -8,7 +8,7 @@ def start(view_manager) -> bool:
     try:
         from spad.app import App
         _app = App(view_manager)
-        _app.draw_home()
+        _app.draw_blades()
         return True
     except Exception as e:
         print("[SongPad] start failed:", type(e).__name__, e)

@@ -13,6 +13,7 @@ from picoware.system.buttons import (
     BUTTON_SLASH, BUTTON_BACKSLASH,
 )
 from spad import theory, tabs, fmt, sylls
+from spad import blades as bl
 from spad.store import Store
 
 SELECT = (BUTTON_CENTER, BUTTON_OK, BUTTON_ENTER)
@@ -50,7 +51,13 @@ class App:
         self.top_h = bch + 6  # title bar height
         self.body_top = self.top_h + 6
         self.store = Store(vm.storage)
-        self.mode = "home"
+        self.mode = "blades"
+        self.bset = "home"   # which row of blades: "home" or "song" (a song is open)
+        self.bi = 0          # index of the open blade
+        self.bsel = {}       # remembered selection per blade ("home:songs" -> 2)
+        self.bscroll = {}
+        self.pop = None      # open popup: {"t": title, "i": [(label, fn)], "s": sel}
+        self.fedit = False   # Song blade: changing a field's value with the arrows
         self.stack = []
         self.sel = 0
         self.scroll = 0
@@ -68,7 +75,6 @@ class App:
         self.last_digit_at = -1
         self.ask_cb = None
         self.ask_text = ""
-        self.confirm = None
         self.kb_done = None
         self.edited = False
         self.last_flush = 0
@@ -109,6 +115,8 @@ class App:
             self.t(V(4, y), self.msg[: self.cols - 1], TFT_YELLOW)
 
     def end(self):
+        if self.pop:
+            self.draw_pop()
         self.d.swap()
         self.dirty = False
 
@@ -122,26 +130,25 @@ class App:
         reserve = self.lh + 2 if self.msg else 0
         return max(1, (self.bottom() - reserve - top) // lh)
 
-    def list_view(self, items, top=None, big=True):
-        """Draw a scrolling selectable list (big font for menus); returns nothing."""
+    def list_view(self, items, top=None, big=True, x=0, w=None, hi=TFT_BLUE):
+        """Draw a scrolling selectable list (big font for menus) in columns x..x+w."""
         top = self.body_top if top is None else top
+        w = self.W - x if w is None else w
         lh = self.blh if big else self.lh + 4
-        size, cols = (F_BIG, self.bcols) if big else (F_BODY, self.cols)
+        size, cw = (F_BIG, self.bcw) if big else (F_BODY, self.cw)
+        cols = w // cw
         rows = self.body_rows(top, lh)
-        if self.sel < self.scroll:
-            self.scroll = self.sel
-        elif self.sel >= self.scroll + rows:
-            self.scroll = self.sel - rows + 1
+        self.scroll = bl.scroll_for(self.sel, self.scroll, rows)
         pad = 3 if big else 2
         for i in range(self.scroll, min(len(items), self.scroll + rows)):
             y = top + (i - self.scroll) * lh
             if i == self.sel:
-                self.d.fill_rectangle(V(0, y), V(self.W, lh), TFT_BLUE)
-            self.t(V(8, y + pad), items[i][: cols - 2], FG, size)
+                self.d.fill_rectangle(V(x, y), V(w, lh), hi)
+            self.t(V(x + 8, y + pad), items[i][: cols - 2], FG, size)
         if len(items) > rows:  # scroll indicator
             h = max(8, (self.bottom() - top) * rows // len(items))
             y = top + (self.bottom() - top - h) * self.scroll // max(1, len(items) - rows)
-            self.d.fill_rectangle(V(self.W - 3, y), V(3, h), DIM)
+            self.d.fill_rectangle(V(x + w - 3, y), V(3, h), DIM)
 
     def flash(self, text):
         self.msg = text
@@ -214,7 +221,23 @@ class App:
         self.last_snap = self.now()
         self.secs = self.store.load_sections(s)
         self.bpm = s.get("tempo", 100)
-        self.go("song")
+        for k in [k for k in self.bsel if k.startswith("song:")]:
+            del self.bsel[k]
+        for k in [k for k in self.bscroll if k.startswith("song:")]:
+            del self.bscroll[k]
+        self.bset, self.bi, self.fedit, self.msg = "song", 0, False, ""
+        self.dirty = True
+
+    def close_song(self):
+        self.flush(True, "closed song")
+        sid = self.song["id"] if self.song else None
+        self.song = self.sec = self.tab = None
+        self.secs = {}
+        self.bset, self.bi, self.fedit = "home", 0, False
+        for i, e in enumerate(self.store.index()):  # land back on the song just closed
+            if e["id"] == sid:
+                self.bsel["home:songs"] = i + 1
+        self.dirty = True
 
     # ---------------------------------------------------------- run loop
     AUTOSAVE_MS = 3000       # flush edits to the SD card this soon after the last change
@@ -269,7 +292,7 @@ class App:
 
     def tick(self):
         b = self.vm.button
-        if self.song and self.mode in ("lines", "tab", "sections", "info", "song"):
+        if self.song and self.mode in ("lines", "tab", "blades"):
             self.autosave_tick()
         if self.mode == "ask":
             self.run_ask(b)
@@ -281,117 +304,362 @@ class App:
                 getattr(self, "draw_" + self.mode)()
             return
         self.vm.input_manager.reset()
-        if self.confirm:
-            self.do_confirm(b)
+        if self.pop:
+            self.key_pop(b)
         else:
             getattr(self, "key_" + self.mode)(b)
-            if self.mode in ("lines", "tab", "sections", "info") and b not in (
+            if self.mode in ("lines", "tab") and b not in (
                     BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT, BUTTON_BACK):
                 self.touch()
         if self.mode != "ask":
             getattr(self, "draw_" + self.mode)()
 
-    def do_confirm(self, b):
-        cb, self.confirm = self.confirm, None
-        self.msg = ""
-        if b == BUTTON_Y:
-            cb()
+    # ================================================================ POPUPS
+    # One popup system for options menus, pickers and yes/no questions.
+    # Up/Down picks, Enter runs the item, Back closes. An item's fn may be None
+    # (it just closes the popup).
+    def popup(self, title, items):
+        self.pop = {"t": title, "i": items, "s": 0}
         self.dirty = True
 
     def ask_confirm(self, text, cb):
-        self.confirm = cb
-        self.flash(text + " Y/N")
+        self.popup(text, [("No", None), ("Yes", cb)])
 
-    # ================================================================ HOME
-    HOME = ("Songs", "Chord helper", "Metronome", "Ideas", "About")
-
-    def draw_home(self):
-        self.begin("SongPad", "Up/Down + Enter   Back=exit")
-        self.list_view(self.HOME)
-        self.end()
-
-    def key_home(self, b):
+    def key_pop(self, b):
+        p = self.pop
+        n = len(p["i"])
         if b == BUTTON_UP:
-            self.sel = (self.sel - 1) % len(self.HOME)
+            p["s"] = (p["s"] - 1) % n
         elif b == BUTTON_DOWN:
-            self.sel = (self.sel + 1) % len(self.HOME)
+            p["s"] = (p["s"] + 1) % n
         elif b in SELECT:
-            self.go(("songs", "chords", "metro", "ideas", "about")[self.sel])
+            fn = p["i"][p["s"]][1]
+            self.pop = None
+            self.msg = ""
+            if fn:
+                fn()
         elif b == BUTTON_BACK:
-            self.vm.back()
+            self.pop = None
+        self.dirty = True
 
-    def draw_about(self):
-        self.begin("About", "Back")
-        for i, t in enumerate(ABOUT):
-            self.t(V(8, self.body_top + 4 + i * self.lh), t, FG)
-        self.end()
+    def draw_pop(self):
+        p, d = self.pop, self.d
+        col = self.blade()[2] if self.mode == "blades" else TFT_BLUE
+        lh = self.lh + 6
+        n = len(p["i"])
+        x, w = 18, self.W - 36
+        h = self.lh + 12 + n * lh + 6
+        y = max(6, (self.bottom() - h) // 2)
+        d.fill_rectangle(V(x - 3, y - 3), V(w + 6, h + 6), col)
+        d.fill_rectangle(V(x, y), V(w, h), bl.PANEL)
+        cols = w // self.cw
+        self.t(V(x + 8, y + 5), p["t"][: cols - 2], HI)
+        for k in range(n):
+            yy = y + self.lh + 12 + k * lh
+            if k == p["s"]:
+                d.fill_rectangle(V(x + 4, yy - 2), V(w - 8, lh), col)
+            self.t(V(x + 12, yy + 1), p["i"][k][0][: cols - 3], FG)
 
-    def key_about(self, b):
-        if b == BUTTON_BACK or b in SELECT:
-            self.back()
+    # ================================================================ BLADES
+    # Xbox 360 style: a row of colored blades. Left/Right flips between blades,
+    # Up/Down picks inside the open blade, Enter opens, Space shows options,
+    # Back goes up one level. Opening a song swaps in that song's own blades.
+    HOME_BLADES = (("songs", "Songs", bl.GREEN), ("ideas", "Ideas", bl.ORANGE),
+                   ("tools", "Tools", bl.BLUE), ("about", "About", bl.GREY))
+    SONG_BLADES = (("lyrics", "Lyrics", bl.GREEN), ("chart", "Chart", bl.ORANGE),
+                   ("tabs", "Tabs", bl.BLUE), ("info", "Song", bl.PURPLE),
+                   ("history", "History", bl.GREY))
+    TOOLS = (("Chord helper", "chords"), ("Metronome", "metro"))
+    BIG_LISTS = ("songs", "tools", "lyrics", "tabs")
 
-    # ================================================================ SONGS
-    def draw_songs(self):
-        idx = self.store.index()
-        self.begin("Songs (%d)" % len(idx), "Enter open  N new  D delete")
-        if idx:
-            self.list_view([e["t"] for e in idx])
+    def blade_set(self):
+        return self.SONG_BLADES if self.bset == "song" else self.HOME_BLADES
+
+    def blade(self):
+        bs = self.blade_set()
+        self.bi = max(0, min(self.bi, len(bs) - 1))
+        return bs[self.bi]
+
+    def bkey(self):
+        return self.bset + ":" + self.blade()[0]
+
+    def bsel_get(self):
+        return self.bsel.get(self.bkey(), 0)
+
+    def bsel_set(self, v):
+        self.bsel[self.bkey()] = v
+        self.dirty = True
+
+    def blade_items(self, bid):
+        if bid == "songs":
+            return ["+ New song"] + [e["t"] for e in self.store.index()]
+        if bid == "ideas":
+            return ["+ New idea"] + [i["text"] for i in self.store.list_ideas()]
+        if bid == "tools":
+            return [t[0] for t in self.TOOLS]
+        if bid == "lyrics":
+            return ["+ New section"] + self.sec_items()
+        if bid == "tabs":
+            return ["+ New tab"] + self.tab_items()
+        if bid == "info":
+            return self.info_rows() + ["Metronome at song tempo", "Export ChordPro + TXT"]
+        if bid == "history":
+            return ["+ Save checkpoint"] + [self.rev_label(r) for r in self.revs]
+        return []  # about, chart: drawn as a page, not a list
+
+    def blade_hint(self, bid):
+        if self.fedit:
+            return "L/R or Up/Dn change   Enter or Back done"
+        back = "Back close" if self.bset == "song" else "Back exit"
+        if bid == "about":
+            return "L/R blade  " + back
+        if bid == "chart":
+            return "L/R blade  Enter full chart + transpose  " + back
+        return "L/R blade  Up/Dn  Enter open  Space opts  " + back
+
+    def draw_blades(self):
+        d = self.d
+        bs = self.blade_set()
+        bid, name, col = self.blade()
+        bot = self.bottom()
+        d.erase()
+        ax, aw = 0, self.W
+        for i, x, w in bl.layout(len(bs), self.bi, self.W):
+            if i == self.bi:
+                ax, aw = x, w
+                continue
+            d.fill_rectangle(V(x, 0), V(w, bot), bs[i][2])
+            d.fill_rectangle(V(x + w - 1, 0), V(1, bot), bl.EDGE)
+            y = 8
+            for c in bs[i][1].upper():  # spine label, one letter per row
+                if y + self.ch > bot:
+                    break
+                self.t(V(x + (w - self.cw) // 2 + 1, y), c, FG)
+                y += self.ch + 1
+        d.fill_rectangle(V(ax, 0), V(aw, self.top_h), col)
+        d.fill_rectangle(V(ax, self.top_h), V(aw, bot - self.top_h), bl.PANEL)
+        self.t(V(ax + 6, 3), name, FG, F_BIG)
+        hcw = self.W // self.hcols
+        if self.song:
+            s = self.song
+            ctx = "%s  %s %s  %d bpm" % (s["title"], s["key"], s["mode"], s["tempo"])
         else:
-            self.t(V(8, self.body_top + 4), "No songs yet - press N", FG)
+            ctx = "SongPad"
+        self.t(V(ax + 8, self.top_h + 4), ctx[: aw // hcw - 2], DIM, F_HINT)
+        top = self.top_h + self.hint_h + 6
+        hy = self.H - self.hint_h
+        d.fill_rectangle(V(0, hy), V(self.W, self.hint_h), DIM)
+        self.t(V(3, hy + 2), self.blade_hint(bid)[: self.hcols - 1], HI, F_HINT)
+        cols = (aw - 16) // self.cw
+        if bid == "about":
+            y = top + 4
+            for line in ABOUT:
+                for part in bl.wrap(line, cols):
+                    self.t(V(ax + 8, y), part, FG)
+                    y += self.lh
+        elif bid == "chart":
+            y = top
+            colr = {"h": HI, "c": TFT_YELLOW, "t": FG}
+            for kind, text in self.chart_rows(cols):
+                if y + self.lh > bot - (self.lh + 2 if self.msg else 0):
+                    break
+                self.t(V(ax + 8, y), text, colr[kind])
+                y += self.lh
+            if y == top:
+                self.t(V(ax + 8, y), "No sections yet", DIM)
+        else:
+            items = self.blade_items(bid)
+            k = self.bkey()
+            self.sel = min(self.bsel.get(k, 0), max(0, len(items) - 1))
+            self.scroll = self.bscroll.get(k, 0)
+            if self.fedit and 1 <= self.sel <= 4:
+                items[self.sel] = "< " + items[self.sel] + " >"
+            self.list_view(items, top=top, big=bid in self.BIG_LISTS, x=ax, w=aw,
+                           hi=TFT_DARKGREY if self.fedit else col)
+            self.bscroll[k] = self.scroll
+        if self.msg:
+            y = bot - self.lh
+            d.fill_rectangle(V(ax, y - 2), V(aw, self.lh + 2), BG)
+            self.t(V(ax + 4, y), self.msg[: cols], TFT_YELLOW)
         self.end()
 
-    def key_songs(self, b):
-        idx = self.store.index()
-        n = len(idx)
-        if b == BUTTON_UP and n:
-            self.sel = (self.sel - 1) % n
+    def key_blades(self, b):
+        if self.fedit:
+            self.key_field(b)
+            return
+        bs = self.blade_set()
+        bid = self.blade()[0]
+        items = self.blade_items(bid)
+        n = len(items)
+        sel = min(self.bsel_get(), max(0, n - 1))
+        if b in (BUTTON_LEFT, BUTTON_RIGHT):
+            nb = bl.move(self.bi, 1 if b == BUTTON_RIGHT else -1, len(bs))
+            if nb != self.bi:
+                self.bi = nb
+                self.msg = ""
+                if self.blade()[0] == "history":
+                    self.flush(True, "checkpoint")
+                    self.revs = self.store.revisions(self.song["id"])
+        elif b == BUTTON_UP and n:
+            self.bsel_set((sel - 1) % n)
         elif b == BUTTON_DOWN and n:
-            self.sel = (self.sel + 1) % n
-        elif b in SELECT and n:
-            self.open_song(idx[self.sel]["id"])
-        elif b == BUTTON_N:
-            def made(t):
-                s = self.store.new_song(t.strip() or "Untitled")
-                self.open_song(s["id"])
-            self.ask("Song title", "", made, 40)
-        elif b == BUTTON_D and n:
-            sid = idx[self.sel]["id"]
-            self.ask_confirm("Delete %s?" % idx[self.sel]["t"][:20], lambda: self.del_song(sid))
+            self.bsel_set((sel + 1) % n)
+        elif b in SELECT:
+            self.blade_enter(bid, sel)
+        elif b in (BUTTON_SPACE, BUTTON_O):  # Space or O = options for this item
+            opts = self.blade_opts(bid, sel)
+            if opts:
+                self.popup(items[sel], opts)
+            else:
+                self.flash("No options for this item")
+        elif b == BUTTON_N and n and items[0][:1] == "+":
+            self.blade_enter(bid, 0)
         elif b == BUTTON_BACK:
-            self.back()
+            if self.bset == "song":
+                self.close_song()
+            else:
+                self.vm.back()
+        self.dirty = True
+
+    def blade_enter(self, bid, i):
+        if bid == "songs":
+            if i == 0:
+                self.ask("Song title", "", self.made_song, 40)
+            else:
+                self.open_song(self.store.index()[i - 1]["id"])
+        elif bid == "ideas":
+            if i == 0:
+                self.ask("New idea", "", self.add_idea, 120)
+            else:
+                self.show_idea(i - 1)
+        elif bid == "tools":
+            self.go(self.TOOLS[i][1])
+        elif bid == "chart":
+            self.semis = 0
+            self.go("chart")
+        elif bid == "lyrics":
+            if i == 0:
+                self.add_section()
+            else:
+                self.edit_section(i - 1)
+        elif bid == "tabs":
+            if i == 0:
+                self.popup("New tab for", [
+                    ("Guitar", lambda: self.add_tab("guitar")),
+                    ("Bass", lambda: self.add_tab("bass")),
+                    ("Drums", lambda: self.add_tab("drums"))])
+            else:
+                self.edit_tab(i - 1)
+        elif bid == "info":
+            if i == 0:
+                self.ask("Song title", self.song["title"], self.rename_open, 40)
+            elif i <= 4:
+                self.fedit = True
+            elif i == 5:
+                self.bpm = self.song["tempo"]
+                self.go("metro")
+            else:
+                self.do_export()
+        elif bid == "history":
+            if i == 0:
+                self.flush(True, "manual")
+                self.revs = self.store.revisions(self.song["id"])
+                self.bsel_set(1 if self.revs else 0)
+                self.flash("Checkpoint saved")
+            else:
+                seq = self.revs[i - 1]["seq"]
+                self.ask_confirm("Restore #%d?" % seq, lambda: self.do_restore(seq))
+
+    def blade_opts(self, bid, i):
+        """Options popup items for the selected row, or None."""
+        if i == 0 and bid not in ("tools", "info"):
+            return None
+        if bid == "songs":
+            e = self.store.index()[i - 1]
+            sid, t = e["id"], e["t"]
+            return [("Open", lambda: self.open_song(sid)),
+                    ("Rename", lambda: self.ask("Song title", t,
+                                                lambda x: self.rename_song(sid, x), 40)),
+                    ("Delete", lambda: self.ask_confirm("Delete %s?" % t[:16],
+                                                        lambda: self.del_song(sid)))]
+        if bid == "lyrics":
+            k = i - 1
+            return [("Edit lines", lambda: self.edit_section(k)),
+                    ("Change type", lambda: self.cycle_type(k)),
+                    ("Move up", lambda: self.move_section(k, -1)),
+                    ("Move down", lambda: self.move_section(k, 1)),
+                    ("Repeat at end", lambda: self.repeat_section(k)),
+                    ("Remove", lambda: self.ask_confirm("Remove section?",
+                                                        lambda: self.del_section(k)))]
+        if bid == "tabs":
+            k = i - 1
+            return [("Edit", lambda: self.edit_tab(k)),
+                    ("Delete", lambda: self.ask_confirm("Delete tab?", lambda: self.del_tab(k)))]
+        if bid == "ideas":
+            return [("View", lambda: self.show_idea(i - 1))]
+        if bid == "history":
+            seq = self.revs[i - 1]["seq"]
+            return [("Restore", lambda: self.ask_confirm("Restore #%d?" % seq,
+                                                         lambda: self.do_restore(seq)))]
+        return None
+
+    # ---- blade actions
+    def made_song(self, t):
+        s = self.store.new_song(t.strip() or "Untitled")
+        self.open_song(s["id"])
+
+    def rename_song(self, sid, t):
+        s = self.store.load_song(sid)
+        if s and t.strip():
+            s["title"] = t.strip()
+            self.store.save_song(s)
+
+    def rename_open(self, t):
+        self.song["title"] = t.strip() or self.song["title"]
+        self.save_song()
 
     def del_song(self, sid):
         self.store.delete_song(sid)
-        self.sel = max(0, self.sel - 1)
+        self.bsel_set(max(0, self.bsel_get() - 1))
 
-    # ================================================================ SONG
-    SONG = ("Lyrics & chords", "Chord chart", "Tabs", "Song info", "History", "Export")
+    def add_idea(self, t):
+        if t.strip():
+            from time import time, gmtime
+            g = gmtime(time())
+            self.store.add_idea(t.strip(), int(time()), "%04d-%02d" % (g[0], g[1]))
 
-    def draw_song(self):
+    def show_idea(self, k):
+        ideas = self.store.list_ideas()
+        if k < len(ideas):
+            lines = bl.wrap(ideas[k]["text"], (self.W - 36) // self.cw - 4)[:9]
+            self.popup("Idea", [(ln, None) for ln in lines])
+
+    def key_field(self, b):
+        """Song blade: arrows change the selected field (key, mode, tempo, capo)."""
         s = self.song
-        self.begin(s["title"], "Enter open   Back")
-        self.t(V(8, self.body_top), "Key %s %s  %d bpm  capo %d" % (
-            s["key"], s["mode"], s["tempo"], s["capo"]), HI)
-        self.list_view(self.SONG, top=self.body_top + self.lh + 6)
-        self.end()
+        f = self.bsel_get()
+        if b in (BUTTON_LEFT, BUTTON_RIGHT, BUTTON_UP, BUTTON_DOWN):
+            d = 1 if b in (BUTTON_RIGHT, BUTTON_UP) else -1
+            if f == 1:
+                i = KEYS.index(s["key"]) if s["key"] in KEYS else 0
+                s["key"] = KEYS[(i + d) % len(KEYS)]
+            elif f == 2:
+                s["mode"] = "minor" if s["mode"] == "major" else "major"
+            elif f == 3:
+                s["tempo"] = max(30, min(260, s["tempo"] + d * 2))
+            elif f == 4:
+                s["capo"] = max(0, min(12, s["capo"] + d))
+            self.touch()
+        elif b in SELECT or b == BUTTON_BACK:
+            self.fedit = False
+            self.save_song()
+        self.dirty = True
 
-    def key_song(self, b):
-        if b == BUTTON_UP:
-            self.sel = (self.sel - 1) % len(self.SONG)
-        elif b == BUTTON_DOWN:
-            self.sel = (self.sel + 1) % len(self.SONG)
-        elif b in SELECT:
-            if self.sel == 5:
-                self.do_export()
-                return
-            self.semis = 0
-            if self.sel == 4:
-                self.flush(True, "checkpoint")
-                self.revs = self.store.revisions(self.song["id"])
-            self.go(("sections", "chart", "tabs", "info", "history")[self.sel])
-        elif b == BUTTON_BACK:
-            self.flush(True, "closed song")
-            self.back()
+    def info_rows(self):
+        s = self.song
+        return ["Title: " + s["title"], "Key: %s" % s["key"], "Mode: " + s["mode"],
+                "Tempo: %d bpm" % s["tempo"],
+                "Capo: %d (play %s shapes)" % (s["capo"], theory.capo_shapes(s["key"], s["capo"]))]
 
     def do_export(self):
         s = self.song
@@ -402,42 +670,8 @@ class App:
         self.store.write_text(base + ".txt", fmt.to_text(s, self.secs, tbs))
         self.flash("Saved " + base.split("/")[-1] + ".cho/.txt")
 
-    # ================================================================ INFO
-    def draw_info(self):
-        s = self.song
-        self.begin("Song info", "Up/Dn field  L/R change  Enter rename")
-        rows = ("Title: " + s["title"], "Key: %s" % s["key"], "Mode: " + s["mode"],
-                "Tempo: %d bpm" % s["tempo"], "Capo: %d" % s["capo"],
-                "Play shapes in: " + theory.capo_shapes(s["key"], s["capo"]))
-        self.list_view(rows)
-        self.end()
-
-    def key_info(self, b):
-        s = self.song
-        if b == BUTTON_UP:
-            self.sel = (self.sel - 1) % 5
-        elif b == BUTTON_DOWN:
-            self.sel = (self.sel + 1) % 5
-        elif b in (BUTTON_LEFT, BUTTON_RIGHT):
-            d = 1 if b == BUTTON_RIGHT else -1
-            if self.sel == 1:
-                i = KEYS.index(s["key"]) if s["key"] in KEYS else 0
-                s["key"] = KEYS[(i + d) % len(KEYS)]
-            elif self.sel == 2:
-                s["mode"] = "minor" if s["mode"] == "major" else "major"
-            elif self.sel == 3:
-                s["tempo"] = max(30, min(260, s["tempo"] + d * 2))
-            elif self.sel == 4:
-                s["capo"] = max(0, min(12, s["capo"] + d))
-        elif b in SELECT and self.sel == 0:
-            def ren(t):
-                s["title"] = t.strip() or s["title"]
-            self.ask("Song title", s["title"], ren, 40)
-        elif b == BUTTON_BACK:
-            self.save_song()
-            self.back()
-
-    # ================================================================ SECTIONS
+    # ================================================================ SECTIONS (Lyrics blade)
+    # Section k is song["order"][k]; on the blade it is row k + 1 (row 0 = "+ New").
     def sec_items(self):
         out = []
         for sid in self.song["order"]:
@@ -446,64 +680,49 @@ class App:
             out.append("%d. %s (%d lines)" % (len(out) + 1, sc["label"] if sc else "?", n))
         return out
 
-    def draw_sections(self):
-        self.begin("Sections", "Enter edit N new T type Q/A move R repeat D del")
-        items = self.sec_items()
-        if items:
-            self.list_view(items)
-        else:
-            self.t(V(8, self.body_top + 4), "Empty - press N to add a verse", FG)
-        self.end()
-
-    def key_sections(self, b):
+    def add_section(self):
         order = self.song["order"]
-        n = len(order)
-        if b == BUTTON_UP and n:
-            self.sel = (self.sel - 1) % n
-        elif b == BUTTON_DOWN and n:
-            self.sel = (self.sel + 1) % n
-        elif b in SELECT and n:
-            self.sec = self.secs[order[self.sel]]
+        typ = "verse" if not order else (
+            "chorus" if self.secs[order[-1]]["type"] == "verse" else "verse")
+        sc = self.store.new_section(self.song, typ)
+        self.secs[sc["id"]] = sc
+        self.save_song()
+        self.bsel_set(len(order))
+
+    def edit_section(self, k):
+        self.sec = self.secs.get(self.song["order"][k])
+        if self.sec:
             self.line = self.col = 0
             self.go("lines")
-        elif b == BUTTON_N:
-            typ = "verse" if n == 0 else ("chorus" if self.secs[order[-1]]["type"] == "verse" else "verse")
-            sc = self.store.new_section(self.song, typ)
-            self.secs[sc["id"]] = sc
-            self.save_song()
-            self.sel = len(order) - 1
-        elif b == BUTTON_T and n:
-            sc = self.secs[order[self.sel]]
-            ts = fmt.SECTION_TYPES
-            sc["type"] = ts[(ts.index(sc["type"]) + 1) % len(ts)]
-            sc["label"] = sc["type"][:1].upper() + sc["type"][1:]
-            self.store.save_section(self.song["id"], sc)
-        elif b == BUTTON_Q and n and self.sel > 0:
-            order[self.sel - 1], order[self.sel] = order[self.sel], order[self.sel - 1]
-            self.sel -= 1
-            self.save_song()
-        elif b == BUTTON_A and n and self.sel < n - 1:
-            order[self.sel + 1], order[self.sel] = order[self.sel], order[self.sel + 1]
-            self.sel += 1
-            self.save_song()
-        elif b == BUTTON_R and n:
-            order.append(order[self.sel])
-            self.save_song()
-            self.flash("Added a repeat at the end")
-        elif b == BUTTON_D and n:
-            self.ask_confirm("Remove section?", self.del_section)
-        elif b == BUTTON_BACK:
-            self.save_song()
-            self.back()
 
-    def del_section(self):
+    def cycle_type(self, k):
+        sc = self.secs[self.song["order"][k]]
+        ts = fmt.SECTION_TYPES
+        sc["type"] = ts[(ts.index(sc["type"]) + 1) % len(ts)]
+        sc["label"] = sc["type"][:1].upper() + sc["type"][1:]
+        self.store.save_section(self.song["id"], sc)
+
+    def move_section(self, k, d):
         order = self.song["order"]
-        sid = order.pop(self.sel)
+        j = k + d
+        if 0 <= j < len(order):
+            order[k], order[j] = order[j], order[k]
+            self.save_song()
+            self.bsel_set(j + 1)
+
+    def repeat_section(self, k):
+        self.song["order"].append(self.song["order"][k])
+        self.save_song()
+        self.flash("Added a repeat at the end")
+
+    def del_section(self, k):
+        order = self.song["order"]
+        sid = order.pop(k)
         self.sec = None
         if sid not in order:
             self.store.delete_section(self.song, sid)
             self.secs.pop(sid, None)
-        self.sel = max(0, min(self.sel, len(order) - 1))
+        self.bsel_set(max(0, min(k + 1, len(order))))
         self.save_song()
 
     # ================================================================ LINES (lyrics + chords)
@@ -573,7 +792,8 @@ class App:
         self.col = min(self.col, len(lines[self.line]["t"]))
 
     # ================================================================ CHART
-    def chart_rows(self):
+    def chart_rows(self, width=None):
+        width = self.cols - 2 if width is None else width
         rows = []
         flats = theory.uses_flats(self.song["key"])
         for sid in self.song["order"]:
@@ -581,7 +801,7 @@ class App:
             if not sc:
                 continue
             rows.append(("h", "[%s]" % sc["label"]))
-            rows.extend(fmt.chart_lines(sc, self.semis, flats, self.cols - 2))
+            rows.extend(fmt.chart_lines(sc, self.semis, flats, width))
             rows.append(("t", ""))
         return rows
 
@@ -610,45 +830,33 @@ class App:
             self.semis = 0
             self.back()
 
-    # ================================================================ TABS
-    def draw_tabs(self):
-        self.begin("Tabs", "Enter edit  G guitar B bass D drums  X del")
+    # ================================================================ TABS (Tabs blade)
+    # Tab k is song["tabs"][k]; on the blade it is row k + 1 (row 0 = "+ New tab").
+    def tab_items(self):
         items = []
         for tid in self.song["tabs"]:
             t = self.store.load_tab(self.song["id"], tid)
             items.append("%s (%d bars)" % (t.get("name", "?"), len(t["bars"])) if t else "?")
-        if items:
-            self.list_view(items)
-        else:
-            self.t(V(8, self.body_top + 4), "None - G, B or D adds a tab", FG)
-        self.end()
+        return items
 
-    def key_tabs(self, b):
-        ids = self.song["tabs"]
-        n = len(ids)
-        if b == BUTTON_UP and n:
-            self.sel = (self.sel - 1) % n
-        elif b == BUTTON_DOWN and n:
-            self.sel = (self.sel + 1) % n
-        elif b in SELECT and n:
-            self.tab = self.store.load_tab(self.song["id"], ids[self.sel])
+    def add_tab(self, inst):
+        self.store.new_tab(self.song, tabs.new_tab(inst, 1))
+        self.save_song()
+        self.bsel_set(len(self.song["tabs"]))
+
+    def edit_tab(self, k):
+        self.tab = self.store.load_tab(self.song["id"], self.song["tabs"][k])
+        if self.tab:
             self.tbar = self.tstep = self.trow = 0
             self.go("tab")
-        elif b in (BUTTON_G, BUTTON_B, BUTTON_D):
-            inst = {BUTTON_G: "guitar", BUTTON_B: "bass", BUTTON_D: "drums"}[b]
-            self.store.new_tab(self.song, tabs.new_tab(inst, 1))
-            self.save_song()
-            self.sel = len(ids) - 1
-        elif b == BUTTON_X and n:
-            self.ask_confirm("Delete tab?", self.del_tab)
-        elif b == BUTTON_BACK:
-            self.back()
+        else:
+            self.flash("Could not open tab")
 
-    def del_tab(self):
-        tid = self.song["tabs"].pop(self.sel)
+    def del_tab(self, k):
+        tid = self.song["tabs"].pop(k)
         self.tab = None
         self.store.st.remove("%s/songs/%s/tabs/%s.json" % (self.store.root, self.song["id"], tid))
-        self.sel = max(0, self.sel - 1)
+        self.bsel_set(max(0, min(k + 1, len(self.song["tabs"]))))
         self.save_song()
 
     # ================================================================ TAB EDITOR
@@ -861,31 +1069,6 @@ class App:
             when = "no clock"
         return "#%d %s %s %dsec/%dtab" % (r["seq"], when, r.get("why", "")[:12], r.get("ns", 0), r.get("nt", 0))
 
-    def draw_history(self):
-        self.begin("History: " + self.song["title"][:20], "Enter restore  N save checkpoint  Back")
-        if self.revs:
-            self.list_view([self.rev_label(r) for r in self.revs], big=False)
-        else:
-            self.t(V(8, self.body_top + 4), "No revisions yet", FG)
-        self.end()
-
-    def key_history(self, b):
-        n = len(self.revs)
-        if b == BUTTON_UP and n:
-            self.sel = (self.sel - 1) % n
-        elif b == BUTTON_DOWN and n:
-            self.sel = (self.sel + 1) % n
-        elif b == BUTTON_N:
-            self.flush(True, "manual")
-            self.revs = self.store.revisions(self.song["id"])
-            self.sel = 0
-            self.flash("Checkpoint saved")
-        elif b in SELECT and n:
-            seq = self.revs[self.sel]["seq"]
-            self.ask_confirm("Restore #%d?" % seq, lambda: self.do_restore(seq))
-        elif b == BUTTON_BACK:
-            self.back()
-
     def do_restore(self, seq):
         tbs = self.store.load_tabs(self.song)
         got = self.store.restore(self.song, self.secs, tbs, seq, self.wall())
@@ -896,31 +1079,5 @@ class App:
         self.sec = self.tab = None
         self.edited = False
         self.revs = self.store.revisions(self.song["id"])
-        self.sel = 0
+        self.bsel_set(1 if self.revs else 0)
         self.flash("Restored #%d (undo = newest)" % seq)
-
-    # ================================================================ IDEAS
-    def draw_ideas(self):
-        self.begin("Ideas", "N new idea   Up/Dn scroll   Back")
-        items = [i["text"] for i in self.store.list_ideas()]
-        if items:
-            self.list_view(items, big=False)
-        else:
-            self.t(V(8, self.body_top + 4), "No ideas yet - press N", FG)
-        self.end()
-
-    def key_ideas(self, b):
-        n = len(self.store.list_ideas())
-        if b == BUTTON_UP and n:
-            self.sel = (self.sel - 1) % n
-        elif b == BUTTON_DOWN and n:
-            self.sel = (self.sel + 1) % n
-        elif b == BUTTON_N:
-            def add(t):
-                if t.strip():
-                    from time import time, gmtime
-                    g = gmtime(time())
-                    self.store.add_idea(t.strip(), int(time()), "%04d-%02d" % (g[0], g[1]))
-            self.ask("New idea", "", add, 120)
-        elif b == BUTTON_BACK:
-            self.back()
