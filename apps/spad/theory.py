@@ -75,6 +75,16 @@ def transpose_chord(chord, semis, flats=False):
     return out
 
 
+def everyday(chord):
+    """The name players usually say for a chord: A# -> Bb, D# -> Eb, and G# -> Ab
+    when it is not a minor chord (G#m stays, since that is how it is known)."""
+    root, qual, bass = split_chord(chord)
+    minor = (qual[:1] == "m" and qual[:3] != "maj") or qual[:3] == "dim"
+    if root in ("A#", "D#") or (root == "G#" and not minor):
+        root = FLAT[note_index(root)]
+    return root + qual + ("/" + bass if bass else "")
+
+
 def scale(key, mode="major"):
     r = note_index(key)
     fl = uses_flats(key) or (mode == "minor" and key in ("D", "G", "C", "F", "Bb", "Eb"))
@@ -104,3 +114,8 @@ def capo_shapes(key, capo):
         return key
     shape = note_name(ri - capo, uses_flats(root) or (ri - capo) % 12 in (5, 10, 3, 8, 1))
     return shape + ("m" if minor else "")
+
+
+def midi_hz(m):
+    """MIDI note number -> frequency in Hz (69 = A 440)."""
+    return int(440 * 2 ** ((m - 69) / 12) + 0.5)

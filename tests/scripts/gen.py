@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build a simulator key script: one key per frame, optional start wait.
 DSL on stdin/argv file: tokens separated by whitespace; 'text:Some words' types text;
-'name*3' repeats a key; everything else is a key name (enter, down, n, 1 ...)."""
+'name*3' repeats a key; 'wait:200' waits that many frames; everything else is a
+key name (enter, down, n, 1 ...). The simulator has no name for Space: use O or Enter."""
 import sys
 SAVE = ["down"] * 4 + ["right", "enter"]  # on-screen keyboard: go to SAVE
 
@@ -14,6 +15,9 @@ def build(src, start_wait=60):
             continue
         for part in tok.split("  "):
             part = part.strip()
+            if part.startswith("wait:"):  # 'wait:200' lets time pass (playback, animation)
+                out.append("wait " + part[5:])
+                continue
             if part == "SAVE":
                 keys = SAVE
             elif part.startswith("text:"):

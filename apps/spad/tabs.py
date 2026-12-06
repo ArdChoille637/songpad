@@ -1,4 +1,11 @@
 # Tab model + ASCII renderer for guitar, bass and drums. Pure logic.
+from spad import theory
+
+GUITAR_MIDI = (64, 59, 55, 50, 45, 40)  # row 0 = high e ... row 5 = low E
+BASS_MIDI = (43, 38, 33, 28)
+# Drums have no real samples: each piece gets a pitch so a pattern is recognisable.
+DRUM_HZ = {"BD": 98, "FT": 131, "T2": 165, "T1": 196, "SD": 262,
+           "CC": 2637, "Rd": 3136, "Hf": 3520, "HH": 4186}
 GUITAR = ("e", "B", "G", "D", "A", "E")
 BASS = ("G", "D", "A", "E")
 DRUM_ROWS = ("CC", "HH", "Rd", "SD", "T1", "T2", "FT", "BD", "Hf")
@@ -122,3 +129,45 @@ def to_ascii(t, max_cols=80):
     if t["inst"] == "drums":
         out.append(DRUM_LEGEND)
     return "\n".join(out).rstrip("\n")
+
+
+def frets(tok):
+    """Fret numbers in a cell: '5h7' -> [5, 7], '12b' -> [12], 'x' -> []."""
+    out = []
+    cur = ""
+    for ch in tok:
+        if ch.isdigit():
+            cur += ch
+        elif cur:
+            out.append(int(cur))
+            cur = ""
+    if cur:
+        out.append(int(cur))
+    return out
+
+
+def step_sound(t, bar, step, octave=1):
+    """What one step sounds like: a list of (left_hz, right_hz) to play one after
+    another. The two speakers carry the lowest and highest note of the step.
+    Two entries = a hammer-on, pull-off or slide (5h7). [] = silence."""
+    b = t["bars"][bar]
+    if t["inst"] == "drums":
+        hz = sorted(DRUM_HZ.get(r, 440) for r in t["rows"] if b[r][step] != "-")
+        return [(hz[0], hz[-1])] if hz else []
+    bass = t["inst"] == "bass"
+    base = BASS_MIDI if bass else GUITAR_MIDI
+    up = 12 * (octave + (1 if bass else 0))
+    first, last = [], []
+    for st, row, tok in b["n"]:
+        if st != step or row >= len(base):
+            continue
+        fr = frets(tok)
+        if fr:
+            first.append(theory.midi_hz(base[row] + up + fr[0]))
+            last.append(theory.midi_hz(base[row] + up + fr[-1]))
+    if not first:
+        return []
+    out = [(min(first), max(first))]
+    if last != first:
+        out.append((min(last), max(last)))
+    return out

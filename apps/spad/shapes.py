@@ -24,19 +24,41 @@ OPEN = {
 }
 
 
-def shape(chord):
-    """'F#m7' -> 6 frets (low E first), or None if the chord type is unknown."""
+OPEN_MIDI = (40, 45, 50, 55, 59, 64)  # E2 A2 D3 G3 B3 E4
+
+
+def voicings(chord):
+    """Every shape we know for a chord, most familiar first: the open shape if there
+    is one, then the two movable forms (lower on the neck first). [] if unknown."""
     root, qual, _bass = theory.split_chord(chord)
     r = theory.note_index(root)
     if r < 0 or qual not in TONES:
-        return None
-    key = theory.note_name(r) + qual
-    for name in (chord, key, theory.note_name(r, True) + qual):
-        if name in OPEN:
-            return OPEN[name]
+        return []
+    out = []
+    for name in (chord, theory.note_name(r) + qual, theory.note_name(r, True) + qual):
+        if name in OPEN and OPEN[name] not in out:
+            out.append(OPEN[name])
     fe, fa = (r - 4) % 12, (r - 9) % 12
-    form, fret = (E_FORM, fe) if fe <= fa else (A_FORM, fa)
-    return tuple(-1 if o < 0 else o + fret for o in form[qual])
+    forms = [(E_FORM, fe), (A_FORM, fa)]
+    if fa < fe:
+        forms.reverse()
+    for form, fret in forms:
+        s = tuple(-1 if o < 0 else o + fret for o in form[qual])
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def shape(chord):
+    """'F#m7' -> 6 frets (low E first), or None if the chord type is unknown."""
+    v = voicings(chord)
+    return v[0] if v else None
+
+
+def freqs(frets, octave=1):
+    """Hz of each played string, low to high. Raised an octave by default so the
+    PicoCalc's small speakers can carry the low strings."""
+    return [theory.midi_hz(OPEN_MIDI[i] + f + 12 * octave) for i, f in enumerate(frets) if f >= 0]
 
 
 def notes(frets):

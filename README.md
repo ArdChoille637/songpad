@@ -1,8 +1,11 @@
 # SongPad
 
-Offline songwriting notebook for Picoware (PicoCalc): lyrics, chord charts, guitar/bass/drum tab,
-metronome, idea log. Plain JSON on the SD card, ChordPro and TXT export. Autosave every ~3 s of
-edits, plus a revision history (up to 20 snapshots per song, restore is undoable).
+Offline songwriting notebook for Picoware (PicoCalc): lyrics, chord charts, guitar/bass/drum tab
+with playback, set lists, metronome, tuning notes, chord shapes, idea log. Plain JSON on the SD
+card, ChordPro and TXT export. Autosave every ~3 s of edits, plus a revision history (up to 20
+snapshots per song, restore is undoable).
+
+![SongPad screens](docs/preview.png)
 
 ## Getting around (blades)
 
@@ -12,29 +15,76 @@ Menus work like the Xbox 360 "blades" dashboard: a row of colored blades, one op
 | --- | --- |
 | Left / Right | flip to the next blade |
 | Up / Down | pick a row in the open blade |
-| Enter | open it (`+ New ...` rows make something new) |
+| Enter | open it (`+ New ...` rows make something new; `N` does the same from any row) |
 | Space or O | options for the picked row (rename, move, delete...) |
 | Back | close the song, or exit SongPad |
 
-Home blades: **Songs · Ideas · Tools · About**. Opening a song swaps in its own blades:
+Home blades: **Songs · Sets · Ideas · Tools · Settings**. Opening a song swaps in its own blades:
 **Lyrics · Chart · Tabs · Song · History**. Back closes the song and returns to Songs.
-The editors (lyric lines, tab, full chart, metronome, chord helper) keep their own keys,
-shown in the bar at the bottom.
+Every editor shows its own keys in the bar at the bottom.
 
-## Extras
+A blade flip is a short slide that always shows the new blade's content, and any key press cuts
+it short, so the menu never waits for it. Settings has Smooth / Quick / Off.
 
-- **Chord shapes** (Tools, or "Chord shapes in this key" on a song's Song blade): guitar
-  fingering diagrams for the seven chords of any key, with 7ths. Left/Right flips chords.
-- **Metronome**: audible click (higher on beat 1), beat dots, 2/4 3/4 4/4 6/8 (`B`), mute (`M`),
-  tap tempo (`T`). Opened from a song, it saves tempo and time signature back to it.
-- **Song options** (Space or O): Open, Rename, Duplicate, Delete.
-- **Idea options**: View, Start a song from it, Delete.
-- Blade flips slide; lists show counts, empty-list tips and a scroll bar.
+## Songs
+
+- **Song options** (Space or O on a song): Open, Rename, Pin to top, Duplicate, Add to a set, Delete.
+- **Lyrics**: one row per section. Inside a section: `1`-`7` drop a chord of the key at the cursor,
+  `0` clears it, Enter edits the words, `H` plays the chord at the cursor, `S` switches 7ths.
+  Space or O opens line options: New line below, Duplicate, Move up/down, Clear chords, Delete.
+- **Chart**: the whole song on one page. Enter opens it full screen: Left/Right transposes, and
+  Enter (or Space) starts **play-along**: a one-bar count-in, then the current lyric line is
+  marked in time with the song's tempo. `+`/`-` set how many bars a line lasts (1, 2 or 4),
+  `M` mutes the click, Up/Down jump the marker a line if you drift.
+- **Tabs**: guitar, bass and drums. **Space plays the tab** from the current bar through the
+  speakers (the two speakers carry the lowest and highest note; hammer-ons, pull-offs and slides
+  sound as two notes). In drum tabs Enter places a hit. "Play" is also in a tab's options.
+- **Song** blade: title, key, mode, tempo, capo and time (changed in place with the arrows),
+  metronome at the song's tempo, chord shapes in its key, **Song stats** (sections, lines, words,
+  chords used), Add to a set, Export.
+- **History**: checkpoints, restore.
+
+## Sets
+
+A set is a list of songs in playing order, for a gig or a practice. Open a set and press Enter on
+a song to play the set from there: each song opens as a full-screen chart, `N` and `P` step to the
+next and previous song, and play-along works as usual. Options on a song: Move up, Move down,
+Remove. Songs shown from a set are read-only. Deleting a song removes it from every set.
+
+## Tools
+
+- **Chord helper**: the seven chords of any key, common progressions, capo maths.
+- **Chord shapes**: fingering diagrams. Left/Right flips chords, `V` flips between voicings
+  (open shape, then the movable shapes up the neck), Enter strums it, `+`/`-` set a capo and the
+  screen shows the shape you actually finger, `M` minor, `S` 7ths.
+- **Tuning notes**: plays the pitch each string should be at, to tune by ear. Standard, Drop D,
+  half step down, Open G, DADGAD and bass. Enter sounds a string, `A` all of them in turn,
+  `O` changes the octave (small speakers carry the higher octaves better).
+- **Metronome**: click with an accent on beat 1, beat dots, 2/4 3/4 4/4 6/8 (`B`), split beats
+  into 8ths, triplets or 16ths (`S`), a practice ramp that adds 2, 5 or 10 bpm every 4 bars (`R`),
+  tap tempo (`T`), mute (`M`). Opened from a song, it saves tempo and time back to the song.
+
+## Settings
+
+Animation (Smooth / Quick / Off), Theme (Classic / Ocean / Ember), Menu sounds, Metronome click,
+and **About**, which shows free memory and how long one screen redraw takes on this device.
 
 ## Files
 
 - `apps/SongPad.py` - Picoware entry point (copy to `/sd/picoware/apps/`)
 - `apps/spad/` - helper modules (copy to `/sd/picoware/apps/spad/`)
-- `apps/spad/blades.py`, `shapes.py` - menu layout math and chord shapes (pure, host-tested)
-- `tests/` - `python3 -I -m unittest discover -s tests`
-- Simulator: `bash picoware/tools/run-micropython-desktop.sh --apps-source <repo>/apps --app SongPad`
+  - `app.py` - the core: blades menu, popups, text entry, autosave
+  - `scr_*.py` - one file per editor screen, loaded only while that screen is open (the two most
+    recent stay in memory), which keeps RAM free for songs
+  - `blades.py`, `shapes.py`, `theory.py`, `tabs.py`, `fmt.py`, `store.py` - pure logic, host-tested
+- On the card: `/picoware/songpad/` holds `index.json`, `settings.json`, `sets.json` and a folder
+  per song. `tools/install-to-sd.sh` copies the app to a mounted card and never touches songs.
+- Colors are picked from the 256 the PicoCalc screen can really show (`blades.snap`), so the
+  simulator and the device look the same.
+
+## Tests
+
+- `python3 -I -m unittest discover -s tests` - logic tests, plus static checks of the screen code
+  (undefined names, missing attributes, key hints that would not fit the hint bar).
+- `tests/scripts/sim.sh tour` - walks every screen in the Picoware desktop simulator from an
+  empty card and fails on any error (`PICOWARE=/path/to/picoware` if it is not next to this repo).

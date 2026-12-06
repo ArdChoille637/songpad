@@ -38,6 +38,17 @@ class Theory(unittest.TestCase):
         self.assertEqual(theory.capo_shapes("Bb", 3), "G")
         self.assertEqual(theory.capo_shapes("Em", 0), "Em")
 
+    def test_everyday_names(self):
+        self.assertEqual(theory.everyday("A#"), "Bb")
+        self.assertEqual(theory.everyday("D#m7"), "Ebm7")
+        self.assertEqual(theory.everyday("G#"), "Ab")
+        self.assertEqual(theory.everyday("G#maj7"), "Abmaj7")
+        self.assertEqual(theory.everyday("G#m"), "G#m")
+        self.assertEqual(theory.everyday("G#dim"), "G#dim")
+        self.assertEqual(theory.everyday("F#m"), "F#m")
+        self.assertEqual(theory.everyday("C"), "C")
+        self.assertEqual(theory.everyday("A#/D"), "Bb/D")
+
     def test_prog(self):
         self.assertEqual(theory.progression("G", "major", (0, 4, 5, 3)), ["G", "D", "Em", "C"])
 
@@ -204,6 +215,108 @@ class StoreRoundTrip(unittest.TestCase):
         self.assertEqual(len(st.load_tabs(again)), len(song["tabs"]))
         self.assertEqual(len(st.index()), 2)
         self.assertIsNone(st.duplicate_song("missing"))
+
+    def test_pins_sort_first(self):
+        st = self.s
+        a, b, c = st.new_song("A"), st.new_song("B"), st.new_song("C")
+        self.assertEqual([e["t"] for e in st.songs()], ["A", "B", "C"])
+        st.set_pin(c["id"], True)
+        self.assertEqual([e["t"] for e in st.songs()], ["C", "A", "B"])
+        self.assertEqual([e["t"] for e in st.index()], ["A", "B", "C"])   # saved order untouched
+        st.set_pin(c["id"], False)
+        self.assertEqual([e["t"] for e in st.songs()], ["A", "B", "C"])
+        st.set_pin(b["id"], True)
+        b["title"] = "B2"
+        st.save_song(b)                                                    # rename keeps the pin
+        self.assertEqual([e["t"] for e in st.songs()], ["B2", "A", "C"])
+
+    def test_settings(self):
+        st = self.s
+        from spad import store
+        self.assertEqual(st.settings(), store.DEFAULTS)
+        cfg = st.settings()
+        cfg["theme"] = 2
+        self.assertTrue(st.save_settings(cfg))
+        again = Store(FakeStorage(self.d)).settings()
+        self.assertEqual(again["theme"], 2)
+        self.assertEqual(again["anim"], "smooth")
+        st.st.write(st.root + "/settings.json", '{"anim": "off"}')        # an older, smaller file
+        self.assertEqual(Store(FakeStorage(self.d)).settings()["click"], 1)
+        st.st.write(st.root + "/settings.json", "not json")
+        self.assertEqual(Store(FakeStorage(self.d)).settings(), store.DEFAULTS)
+        self.assertNotIn("theme", [k for k, v in store.DEFAULTS.items() if v == 2])  # defaults untouched
+
+    def test_sets(self):
+        st = self.s
+        a, b = st.new_song("A"), st.new_song("B")
+        self.assertEqual(st.sets(), [])
+        one = st.new_set("Friday")
+        two = st.new_set("")
+        self.assertEqual(two["name"], "Set")
+        self.assertNotEqual(one["id"], two["id"])
+        sets = st.sets()
+        sets[0]["songs"] = [a["id"], b["id"], a["id"]]
+        sets[1]["songs"] = [b["id"]]
+        st.save_sets(sets)
+        st.delete_song(a["id"])                                            # gone from every set
+        self.assertEqual([s["songs"] for s in st.sets()], [[b["id"]], [b["id"]]])
+        self.assertEqual([s["name"] for s in st.sets()], ["Friday", "Set"])
+        self.assertFalse(os.path.isdir(self.d + st.root + "/sets"))        # one file, no folder
+
+
+class Sound(unittest.TestCase):
+    def test_frets(self):
+        self.assertEqual(tabs.frets("5"), [5])
+        self.assertEqual(tabs.frets("5h7"), [5, 7])
+        self.assertEqual(tabs.frets("12b"), [12])
+        self.assertEqual(tabs.frets("7/9"), [7, 9])
+        self.assertEqual(tabs.frets("x"), [])
+        self.assertEqual(tabs.frets(""), [])
+
+    def test_guitar_steps(self):
+        t = tabs.new_tab("guitar")
+        self.assertEqual(tabs.step_sound(t, 0, 0), [])                     # empty = silence
+        tabs.set_cell(t, 0, 0, 5, "0")                                     # open low E
+        self.assertEqual(tabs.step_sound(t, 0, 0, 0), [(82, 82)])
+        self.assertEqual(tabs.step_sound(t, 0, 0), [(165, 165)])           # an octave up by default
+        tabs.set_cell(t, 0, 0, 0, "0")                                     # plus open high e
+        self.assertEqual(tabs.step_sound(t, 0, 0, 0), [(82, 330)])         # low note left, high right
+        tabs.set_cell(t, 0, 2, 2, "5h7")
+        two = tabs.step_sound(t, 0, 2, 0)
+        self.assertEqual(len(two), 2)                                      # hammer-on = two sounds
+        self.assertLess(two[0][0], two[1][0])
+        tabs.set_cell(t, 0, 3, 2, "x")
+        self.assertEqual(tabs.step_sound(t, 0, 3), [])                     # a muted hit has no pitch
+        self.assertEqual(tabs.step_sound(t, 0, 1), [])
+
+    def test_bass_and_drum_steps(self):
+        b = tabs.new_tab("bass")
+        tabs.set_cell(b, 0, 0, 3, "0")                                     # open low E on a bass
+        self.assertEqual(tabs.step_sound(b, 0, 0, 0), [(82, 82)])          # lifted so speakers carry it
+        d = tabs.new_tab("drums")
+        self.assertEqual(tabs.step_sound(d, 0, 0), [])
+        tabs.set_cell(d, 0, 0, d["rows"].index("BD"), "o")
+        tabs.set_cell(d, 0, 0, d["rows"].index("HH"), "x")
+        lo, hi = tabs.step_sound(d, 0, 0)[0]
+        self.assertEqual(lo, tabs.DRUM_HZ["BD"])
+        self.assertEqual(hi, tabs.DRUM_HZ["HH"])
+        self.assertEqual(tabs.step_sound(d, 0, 1), [])
+
+
+class Stats(unittest.TestCase):
+    def test_counts_as_performed(self):
+        v = {"id": "v", "lines": [{"t": "porch light at dusk", "c": [[0, "G"], [6, "C"]]},
+                                  {"t": "", "c": []}, {"t": "  one more ", "c": [[0, "G"]]}]}
+        c = {"id": "c", "lines": [{"t": "sing", "c": [[0, "D7"]]}]}
+        song = {"order": ["v", "c", "v", "gone"], "tabs": ["t1"]}
+        st = fmt.stats(song, {"v": v, "c": c})
+        self.assertEqual(st["sections"], 3)
+        self.assertEqual(st["parts"], 4)
+        self.assertEqual(st["lines"], 5)                 # the verse is sung twice
+        self.assertEqual(st["words"], 13)
+        self.assertEqual(st["chords"], ["G", "C", "D7"])  # in the order they first appear
+        self.assertEqual(st["tabs"], 1)
+        self.assertEqual(fmt.stats({"order": []}, {})["words"], 0)
 
 
 if __name__ == "__main__":
