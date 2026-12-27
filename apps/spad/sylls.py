@@ -18,7 +18,8 @@ def word_syllables(w):
             n -= 1
     elif w.endswith("es") or w.endswith("ed"):
         if len(w) > 3 and w[-3] not in _V and not (w[-3] in "td" and w.endswith("ed")) \
-                and not (w[-3] in "sxzc" and w.endswith("es")):
+                and not (w[-3] in "sxzc" and w.endswith("es")) \
+                and not (w[-3] == "r" and w[-4] not in _V + "r"):  # hundred, sacred, acres
             n -= 1
     return n if n > 0 else 1
 

@@ -183,6 +183,14 @@ class Store:
     def load_song(self, sid):
         return self.read_json(self._sd(sid) + "/song.json")
 
+    # What the app worked out about a song (themes, mood, rhyme scheme: see muse.py). Not
+    # in song.json, so that working it out does not count as a change to the song.
+    def load_muse(self, sid):
+        return self.read_json(self._sd(sid) + "/muse.json")
+
+    def save_muse(self, sid, got):
+        return self.write_json(self._sd(sid) + "/muse.json", got)
+
     def save_song(self, song):
         song["rev"] = song.get("rev", 0) + 1
         ok = self.write_json(self._sd(song["id"]) + "/song.json", song)
@@ -202,6 +210,7 @@ class Store:
         for sub in ("sections", "tabs", "history"):
             self._wipe(d + "/" + sub)
         self._drop(d + "/song.json")
+        self._drop(d + "/muse.json")
         self.st.rmdir(d)
         self._save_index([e for e in self.index() if e["id"] != sid])
         sets = self.sets()
