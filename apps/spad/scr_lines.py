@@ -1,7 +1,7 @@
 # Lyrics editor: one section's lines with chords above the words.
 from picoware.system.buttons import (
     BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT, BUTTON_BACK, BUTTON_SPACE,
-    BUTTON_N, BUTTON_D, BUTTON_S, BUTTON_O, BUTTON_H,
+    BUTTON_N, BUTTON_D, BUTTON_S, BUTTON_O, BUTTON_H, BUTTON_R, BUTTON_T,
 )
 from spad import theory, fmt, sylls
 from spad import blades as bl
@@ -17,7 +17,7 @@ def draw(a):
     sc, d = a.sec, a.d
     lines = sc["lines"]
     a.begin("%s  key %s" % (sc["label"], a.song["key"]),
-            "1-7 chord 0 clr  Ent text  Spc opts  S 7th  H hear",
+            "1-7 chord  Ent text  Spc opts  R rhymes  T similar",
             "line %d/%d" % (a.line + 1, len(lines)))
     ch = chords_now(a)
     a.t(V(4, a.body_top), " ".join("%d:%s" % (i + 1, c) for i, c in enumerate(ch))[: a.cols - 1], HI)
@@ -85,7 +85,14 @@ def options(a):
     a.popup("Line %d" % (i + 1), [
         ("Edit text", lambda: edit_text(a)), ("New line below", ins), ("Duplicate line", dup),
         ("Move up", lambda: mv(-1)), ("Move down", lambda: mv(1)),
-        ("Clear chords", clr), ("Delete line", rm)])
+        ("Clear chords", clr), ("Delete line", rm),
+        ("Find a rhyme", lambda: look(a, "r")), ("Find another word", lambda: look(a, "t"))])
+
+
+def look(a, view):
+    """Rhymes for this line ("r"), or words like the one at the cursor ("t")."""
+    a.rline, a.rview = True, view
+    a.go("rhyme")
 
 
 def hear(a):
@@ -128,6 +135,9 @@ def key(a, b):
         options(a)
     elif b == BUTTON_H:
         hear(a)
+    elif b in (BUTTON_R, BUTTON_T):
+        look(a, "r" if b == BUTTON_R else "t")
+        return
     elif b == BUTTON_N:
         lines.insert(a.line + 1, {"t": "", "c": []})
         a.line += 1
