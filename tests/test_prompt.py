@@ -46,6 +46,9 @@ class Input:
 
 
 class VM:
+    def reset_input(self):
+        self.input_manager.reset()
+
     def __init__(self, keyboard):
         self.button = -1
         self.input_manager = Input()

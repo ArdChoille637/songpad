@@ -103,6 +103,14 @@ class App:
         self.shv = 0         # which voicing of it
         self.tun = 0         # tuning notes: tuning and string
         self.tstr = 0
+        # words: rhymes, thesaurus, themes (study.py, muse.py, words.py)
+        self.lexi = None     # the word banks, once opened
+        self.muse = None     # what the open song is about: a finished study
+        self.study = None    # a study that is still running
+        self.spct = 0        # the percentage its progress bar shows
+        self.rline = False   # the Rhymes screen works on the lyric line we came from
+        self.rview = "r"     # "r" rhymes, "t" thesaurus
+        self.rword = ""
         self.start_anim("intro")
 
     # ---------------------------------------------------------- drawing
@@ -434,7 +442,7 @@ class App:
             self.flash("Could not open song")
             return
         self.song = s
-        self.sec = self.tab = None
+        self.sec = self.tab = self.muse = None
         self.edited = False
         self.last_snap = self.now()
         self.secs = self.store.load_sections(s)
@@ -452,7 +460,7 @@ class App:
     def close_song(self):
         self.flush(True, "closed song")
         sid = self.song["id"] if self.song else None
-        self.song = self.sec = self.tab = None
+        self.song = self.sec = self.tab = self.muse = self.lexi = None
         self.secs = {}
         self.bset, self.bi, self.fedit = "home", 0, False
         for i, e in enumerate(self.store.songs()):  # land back on the song just closed
@@ -541,7 +549,7 @@ class App:
             if self.dirty:
                 self.show()
             return
-        self.vm.input_manager.reset()
+        self.vm.reset_input()
         if self.pop:
             self.key_pop(b)
         elif self.mode == "blades":
@@ -742,10 +750,10 @@ class App:
     SONG_BLADES = (("lyrics", "Lyrics", 0), ("chart", "Chart", 1), ("tabs", "Tabs", 2),
                    ("info", "Song", 3), ("history", "History", 4))
     TOOLS = (("Chord helper", "chords"), ("Chord shapes", "shapes"),
-             ("Tuning notes", "tuner"), ("Metronome", "metro"))
+             ("Tuning notes", "tuner"), ("Metronome", "metro"), ("Rhymes + words", "rhyme"))
     BIG_LISTS = ("songs", "sets", "tools", "lyrics", "tabs")
     INFO = ("title", "key", "mode", "tempo", "capo", "time",
-            "metro", "shapes", "stats", "toset", "export")
+            "metro", "shapes", "stats", "toset", "export", "theme")
     FIELDS = ("key", "mode", "tempo", "capo", "time")  # changed in place with the arrows
     SETUP = ("anim", "theme", "uisound", "click", "inst", "examples", "about")
     ANIMS = ("smooth", "quick", "off")
@@ -992,6 +1000,7 @@ class App:
                 self.show_idea(i - 1)
         elif bid == "tools":
             self.sh = self.shv = 0
+            self.rline, self.rview = False, "r"
             self.go(self.TOOLS[i][1])
         elif bid == "chart":
             self.semis = 0
@@ -1225,7 +1234,7 @@ class App:
                 "Capo: %d (play %s shapes)" % (s["capo"], theory.capo_shapes(s["key"], s["capo"])),
                 "Time: " + s.get("time", "4/4"),
                 "Metronome at song tempo", "Chord shapes in this key", "Song stats",
-                "Add to a set", "Export ChordPro + TXT"]
+                "Add to a set", "Export ChordPro + TXT", "Themes + mood"]
 
     def info_enter(self, f):
         s = self.song
@@ -1254,6 +1263,8 @@ class App:
             self.add_to_set(s["id"])
         elif f == "export":
             self.do_export()
+        elif f == "theme":
+            self.go("theme")
 
     def key_field(self, b):
         """Song blade: arrows change the selected field (key, mode, tempo, capo, time)."""
