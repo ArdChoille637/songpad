@@ -7,6 +7,7 @@ from picoware.system.buttons import (
 )
 from spad import theory, tabs, fmt
 from spad import blades as bl
+from spad import look
 from spad.store import Store
 from spad.ui import V, FG, YELLOW, F_HINT, F_BODY, F_BIG, SELECT, KEYS, SIGS, VERSION, SND
 
@@ -64,6 +65,8 @@ class App:
         self.tauto = False   # start playing as soon as the tab editor opens
         self.tnext = None    # tab playback: (time, sounds) for the second half of a step
         self.ask_cb = None
+        self.ask_title = ""
+        self.ask_prev = None  # a lyric line is being typed: the line above it ("" = none)
         self.ask_new = False  # a text prompt was opened this tick and is not drawn yet
         self.edited = False
         self.last_flush = 0
@@ -131,18 +134,14 @@ class App:
         return self.blade()[2]
 
     def header(self, x, w, title, col, right=""):
-        """Glossy title band: lighter top half, bright top edge, dark bottom edge."""
+        """Title band: one flat color, the title left, a small note right."""
         d = self.d
         d.fill_rectangle(V(x, 0), V(w, self.top_h), col)
-        d.fill_rectangle(V(x, 0), V(w, self.top_h // 2), bl.shade(col, 125))
-        d.fill_rectangle(V(x, 0), V(w, 1), bl.shade(col, 160))
-        d.fill_rectangle(V(x, self.top_h - 2), V(w, 2), bl.shade(col, 55))
         hcw = self.W // self.hcols
         room = w - 12 - (len(right) * hcw + 8 if right else 0)
-        title = title[: max(0, room // self.bcw)]
+        title = bl.fit(title, max(0, room // self.bcw))
         if title:
-            self.t(V(x + 7, 4), title, bl.shade(col, 40), F_BIG)  # soft drop shadow
-            self.t(V(x + 6, 3), title, FG, F_BIG)
+            self.t(V(x + 8, 3), title, FG, F_BIG)
         if right:
             self.t(V(x + w - len(right) * hcw - 6, (self.top_h - 8) // 2), right, FG, F_HINT)
 
@@ -150,8 +149,8 @@ class App:
         d = self.d
         y = self.H - self.hint_h
         d.fill_rectangle(V(0, y), V(self.W, self.hint_h), bl.PANEL)
-        d.fill_rectangle(V(0, y), V(self.W, 1), bl.shade(self.accent(), 75))
-        self.t(V(4, y + 3), text[: self.hcols - 1], bl.BARTEXT, F_HINT)
+        d.fill_rectangle(V(0, y), V(self.W, 1), bl.shade(self.accent(), 55))
+        look.hints(self, 4, y + 3, text[: self.hcols - 1])
 
     def toast(self, x, w):
         """Status message as a small card at the bottom of columns x..x+w."""
@@ -161,7 +160,7 @@ class App:
         y = self.bottom() - self.lh - 4
         d.fill_rectangle(V(x + 4, y), V(w - 8, self.lh + 4), bl.shade(col, 55))
         d.fill_rectangle(V(x + 4, y), V(3, self.lh + 4), FG)
-        self.t(V(x + 12, y + 2), self.msg[: (w - 22) // self.cw], FG)
+        self.t(V(x + 12, y + 2), bl.fit(self.msg, (w - 22) // self.cw), FG)
 
     def begin(self, title, hint="", right=""):
         self.d.erase()
@@ -187,32 +186,31 @@ class App:
         return max(1, (self.bottom() - reserve - top) // lh)
 
     def sel_bar(self, x, y, w, h, col):
-        """Selection highlight: soft corners, a bright top edge and a white tick."""
-        d = self.d
-        d.fill_rectangle(V(x + 1, y), V(w - 2, h), col)
-        d.fill_rectangle(V(x, y + 1), V(w, h - 2), col)
-        d.fill_rectangle(V(x + 1, y), V(w - 2, 1), bl.shade(col, 150))
-        d.fill_rectangle(V(x, y + 3), V(3, h - 6), FG)
+        """Selection highlight: a flat bar with a white edge on the left."""
+        self.d.fill_rectangle(V(x, y), V(w, h), col)
+        self.d.fill_rectangle(V(x, y), V(3, h), FG)
 
-    def list_view(self, items, top=None, big=True, x=0, w=None, hi=None, chev=False):
+    def list_view(self, items, top=None, big=True, x=0, w=None, hi=None, chev=False, lh=0):
         """Draw a scrolling selectable list (big font for menus) in columns x..x+w.
-        An item may carry a small right-hand note after a tab: "Verse\t2 lines"."""
+        An item may carry a small right-hand note after a tab ("Verse\t2 lines") or a
+        value after a newline ("Key\nG"). lh = row height, if not the usual one."""
         top = self.body_top if top is None else top
         w = self.W - x if w is None else w
         if w < 60:
             return
         hi = self.accent() if hi is None else hi
-        lh = self.blh if big else self.lh + 4
+        lh = lh or (self.blh if big else self.lh + 4)
         size, cw = (F_BIG, self.bcw) if big else (F_BODY, self.cw)
         cols = max(0, (w - 22) // cw - (2 if chev else 0))
         rows = self.body_rows(top, lh)
         self.scroll = bl.scroll_for(self.sel, self.scroll, rows)
-        pad = 3 if big else 2
+        pad = 3 if big else (lh - self.ch) // 2
         plus = bl.shade(hi, 170)
         hcw = self.W // self.hcols
         for i in range(self.scroll, min(len(items), self.scroll + rows)):
             y = top + (i - self.scroll) * lh
-            parts = items[i].split("\t")
+            val = items[i].split("\n")
+            parts = val[0].split("\t")
             text = parts[0]
             new = text[:1] == "+"
             room = cols
@@ -225,7 +223,11 @@ class App:
                     room = min(cols, (nx - x - 16) // cw)
                     self.t(V(nx, y + (lh - 8) // 2), note,
                            FG if i == self.sel else bl.MUTED, F_HINT)
-            self.t(V(x + 12, y + pad), text[:room],
+            if len(val) > 1:
+                vw = look.value(self, x + w - 14, y + pad, val[1], i == self.sel, hi,
+                                max(0, cols - len(text) - 2))
+                room = min(cols, (w - 34 - vw) // cw)
+            self.t(V(x + 12, y + pad), bl.fit(text, room),
                    FG if i == self.sel or not new else plus, size)
             if chev and not new:
                 self.t(V(x + w - cw - 12, y + pad), ">",
@@ -392,10 +394,11 @@ class App:
         return False
 
     # ---------------------------------------------------------- text entry
-    def ask(self, title, initial, cb, max_chars=0):
+    def ask(self, title, initial, cb, max_chars=0, prev=None):
         kb = self.vm.keyboard
         kb.reset()
-        kb.title = title
+        kb.title = self.ask_title = title
+        self.ask_prev = prev
         kb.response = initial
         self.ask_cb = cb
         self.ask_max = max_chars
@@ -414,11 +417,15 @@ class App:
             self.finish_ask(None)
             return
         first, self.ask_new = self.ask_new, False
-        running = kb.run(force=first, max_characters=self.ask_max)
+        # Boards with the keys on the screen keep Picoware's own picture of them.
+        own = not getattr(kb, "show_keyboard", False)
+        running = kb.run(not own, first and not own, self.ask_max)
         if kb.is_finished:
             self.finish_ask(kb.response)
         elif not running:
             self.finish_ask(None)
+        elif own and (first or button != -1):
+            look.prompt(self)
 
     def finish_ask(self, text):
         self.vm.keyboard.reset()
@@ -724,15 +731,13 @@ class App:
         d.fill_rectangle(V(x - 2, y - 2), V(w + 4, h + 4), bl.shade(col, 55))  # frame
         d.fill_rectangle(V(x, y), V(w, h), bl.PANEL)
         d.fill_rectangle(V(x, y), V(w, th), col)
-        d.fill_rectangle(V(x, y), V(w, th // 2), bl.shade(col, 125))
-        d.fill_rectangle(V(x, y + th - 1), V(w, 1), bl.shade(col, 55))
         cols = (w - 24) // self.cw
-        self.t(V(x + 8, y + 5), p["t"][:cols], FG)
+        self.t(V(x + 8, y + 5), bl.fit(p["t"], cols), FG)
         for k in range(p["o"], p["o"] + rows):
             yy = y + th + 6 + (k - p["o"]) * lh
             if k == p["s"]:
                 self.sel_bar(x + 5, yy, w - 14, lh - 1, col)
-            self.t(V(x + 14, yy + 3), p["i"][k][0][:cols - 1], FG)
+            self.t(V(x + 14, yy + 3), bl.fit(p["i"][k][0], cols - 1), FG)
         if n > rows:
             span = rows * lh
             bh = max(8, span * rows // n)
@@ -839,11 +844,11 @@ class App:
         self.anim = (kind, old, self.now(), dur) if dur and self.ft * 2 < dur else None
 
     def spine(self, x, w, label, c, bot):
-        """A closed blade: dimmed color, lit left edge, shadowed right edge, name down the side."""
+        """A closed blade: dimmed color, a thin line on its left, name down the side."""
         d = self.d
-        d.fill_rectangle(V(x, 0), V(w, bot), bl.shade(c, 75))
-        d.fill_rectangle(V(x, 0), V(1, bot), bl.shade(c, 125))
-        d.fill_rectangle(V(x + w - 2, 0), V(2, bot), bl.shade(c, 40))
+        d.fill_rectangle(V(x, 0), V(w, bot), bl.shade(c, 55))
+        d.fill_rectangle(V(x, 0), V(1, bot), bl.PANEL)
+        d.fill_rectangle(V(x + 1, 0), V(w - 1, 3), c)
         y = 8
         for ch in label.upper():
             if y + self.ch > bot:
@@ -905,10 +910,8 @@ class App:
         if self.song:
             s = self.song
             ctx = "%s  %s %s  %d bpm" % (s["title"], s["key"], s["mode"], s["tempo"])
-        else:
-            ctx = "SongPad"
-        self.t(V(ax + 12, self.top_h + 5), ctx[: max(0, (aw - 20) // hcw)], bl.MUTED, F_HINT)
-        top = self.top_h + self.hint_h + 8
+            self.t(V(ax + 12, self.top_h + 6), bl.fit(ctx, max(0, (aw - 20) // hcw)), bl.MUTED, F_HINT)
+        top = self.top_h + (self.hint_h + 8 if self.song else 8)
         if bid == "chart":
             y = top
             colr = {"h": bl.shade(col, 175), "c": YELLOW, "t": FG}
@@ -925,10 +928,11 @@ class App:
             self.scroll = self.bscroll.get(k, 0)
             if self.fedit:
                 items = list(items)
-                items[self.sel] = "< " + items[self.sel] + " >"
+                items[self.sel] = items[self.sel].replace("\n", "\n< ") + " >"
             big = bid in self.BIG_LISTS
             self.list_view(items, top=top, big=big, x=ax, w=aw,
-                           hi=bl.shade(col, 55) if self.fedit else col, chev=big)
+                           hi=bl.shade(col, 55) if self.fedit else col, chev=big,
+                           lh=self.lh + 7 if bid in ("info", "setup") else 0)
             self.bscroll[k] = self.scroll
             if len(items) == 1 and bid in self.EMPTY:
                 y = top + self.blh + 10
@@ -1229,12 +1233,11 @@ class App:
     # ---- Song blade
     def info_rows(self):
         s = self.song
-        return ["Title: " + s["title"], "Key: %s" % s["key"], "Mode: " + s["mode"],
-                "Tempo: %d bpm" % s["tempo"],
-                "Capo: %d (play %s shapes)" % (s["capo"], theory.capo_shapes(s["key"], s["capo"])),
-                "Time: " + s.get("time", "4/4"),
-                "Metronome at song tempo", "Chord shapes in this key", "Song stats",
-                "Add to a set", "Export ChordPro + TXT", "Themes + mood"]
+        capo = "%d, %s shapes" % (s["capo"], theory.capo_shapes(s["key"], s["capo"])) if s["capo"] else "none"
+        return ["Title\n" + s["title"], "Key\n" + s["key"], "Mode\n" + s["mode"],
+                "Tempo\n%d bpm" % s["tempo"], "Capo\n" + capo, "Time\n" + s.get("time", "4/4"),
+                "Metronome at this tempo\n>", "Chord shapes in this key\n>", "Song stats\n>",
+                "Add to a set\n>", "Export ChordPro + TXT\n>", "Themes + mood\n>"]
 
     def info_enter(self, f):
         s = self.song
@@ -1305,14 +1308,14 @@ class App:
     def setup_rows(self):
         c = self.cfg
         an = c.get("anim", "smooth")
-        return ["Animation: " + an[:1].upper() + an[1:],
-                "Theme: " + bl.THEMES[c.get("theme", 0) % len(bl.THEMES)][0],
-                "Menu sounds: " + ("On" if c.get("uisound") else "Off"),
-                "Metronome click: " + ("On" if c.get("click") else "Off"),
-                "Instrument sounds: " + ("Off" if not c.get("inst", 1) else
+        return ["Animation\n" + an[:1].upper() + an[1:],
+                "Theme\n" + bl.THEMES[c.get("theme", 0) % len(bl.THEMES)][0],
+                "Menu sounds\n" + ("On" if c.get("uisound") else "Off"),
+                "Metronome click\n" + ("On" if c.get("click") else "Off"),
+                "Instrument sounds\n" + ("Off" if not c.get("inst", 1) else
                                          "On" if self.inst_on() else "Not on card"),
-                "Add example songs",
-                "About SongPad"]
+                "Add example songs\n>",
+                "About SongPad\n>"]
 
     def setup_change(self, key):
         c = self.cfg

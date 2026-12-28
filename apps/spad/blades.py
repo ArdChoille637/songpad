@@ -106,6 +106,13 @@ def scroll_for(sel, scroll, rows):
     return scroll
 
 
+def fit(text, cols):
+    """text cut to cols characters, ending in ".." when some of it had to go."""
+    if len(text) <= cols:
+        return text
+    return text[:cols - 2] + ".." if cols > 5 else text[:max(0, cols)]
+
+
 def wrap(text, cols):
     """Word-wrap text into lines of at most cols chars (no str.ljust etc: MicroPython)."""
     out = []

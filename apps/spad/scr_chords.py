@@ -17,13 +17,15 @@ def draw(a):
     romans = theory.ROMAN
     for i, c in enumerate(ch):
         r = romans[i] if not a.cminor else romans[i].lower() if i in (0, 3, 4) else romans[i]
-        a.t(V(8, y), "%-4s  %s" % (r, c), FG, F_BIG)
-        y += a.blh - 4
-    y += 4
+        a.t(V(12, y + 2), r, bl.MUTED)
+        a.t(V(56, y), c, FG, F_BIG)
+        y += a.blh - 3
+    y += 6
     for name, degs in theory.PROGRESSIONS[:4]:
-        a.t(V(8, y), (name + ": " + " ".join(theory.progression(key, mode, degs, a.sevenths)))[: a.cols - 2], YELLOW)
+        a.t(V(12, y), name, bl.MUTED)
+        a.t(V(12 + 13 * a.cw, y), " ".join(theory.progression(key, mode, degs, a.sevenths))[: a.cols - 15], YELLOW)
         y += a.lh
-    a.t(V(8, y + 4), "Capo %d -> play %s shapes" % (a.ccapo, theory.capo_shapes(key, a.ccapo)),
+    a.t(V(12, y + 6), ("Capo %d: play %s shapes" % (a.ccapo, theory.capo_shapes(key, a.ccapo))) if a.ccapo else "No capo",
         bl.shade(a.accent(), 175))
     a.end()
 

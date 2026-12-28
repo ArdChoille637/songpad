@@ -32,7 +32,15 @@ for _n in ("picoware", "picoware.system", "picoware.system.vector", "picoware.sy
     _stub(_n)
 buttons = _stub("picoware.system.buttons")
 
-from spad.app import App  # noqa: E402  (needs the stand-ins above)
+from spad import look  # noqa: E402  (needs the stand-ins above)
+from spad.app import App  # noqa: E402
+
+
+def _draw_prompt(a):
+    a.prompts += 1
+
+
+look.prompt = _draw_prompt  # what it looks like is for the simulator walkthroughs
 
 ENTER, BACK = buttons.BUTTON_CENTER, buttons.BUTTON_BACK
 
@@ -100,6 +108,7 @@ class Shell:
     def __init__(self, vm):
         self.vm = vm
         self.mode = "blades"
+        self.prompts = 0
         self.ask_cb = None
         self.ask_new = False
         self.icache = {}
@@ -136,7 +145,7 @@ class OnTheOldTextScreen(unittest.TestCase):
             self.assertEqual((a.mode, a.got), ("ask", []))
             a.tick()
             self.assertEqual((a.mode, a.got), ("ask", []))
-            self.assertEqual(a.vm.keyboard.drawn, 1)  # and it is on the screen
+            self.assertEqual(a.prompts, 1)  # and it is on the screen
 
     def test_typing_then_enter_saves_the_text(self):
         for a in self.app():

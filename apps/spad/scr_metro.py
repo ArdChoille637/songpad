@@ -4,8 +4,9 @@ from picoware.system.buttons import (
     BUTTON_T, BUTTON_B, BUTTON_M, BUTTON_S, BUTTON_R,
 )
 from spad import blades as bl
+from spad import look
 from spad.clock import LATE_MAX
-from spad.ui import V, FG, F_HINT, F_HUGE, SELECT, SIGS
+from spad.ui import V, FG, SELECT, SIGS
 
 TEMPI = ((60, "Largo"), (76, "Adagio"), (108, "Andante"), (120, "Moderato"),
          (156, "Allegro"), (176, "Vivace"), (999, "Presto"))
@@ -78,40 +79,35 @@ def keeps_up(a):
 
 def draw(a):
     d, col = a.d, a.accent()
-    a.begin("Metronome", "Space start/stop   Back done" + ("  (saves tempo to song)" if a.song else ""))
-    hcw, hch = a.metrics(F_HUGE)
-    big = "%d" % a.bpm
-    y = a.body_top + 18
-    a.t(V((a.W - len(big) * hcw) // 2, y), big, FG, F_HUGE)
+    a.begin("Metronome", "Space %s  T tap  L/R by 5  Up/Dn by 1  Back" % ("stop" if a.running else "start"),
+            "saves to song" if a.song and not a.run else "")
+    y = a.body_top + 14
+    look.number(a, a.bpm, a.W // 2, y)
     name = "Presto"
     for top, nm in TEMPI:
         if a.bpm < top:
             name = nm
             break
-    sub = "BPM  -  " + name
-    a.t(V((a.W - len(sub) * a.cw) // 2, y + hch + 8), sub, bl.MUTED)
-    # one dot per beat; the current beat lights up, beat 1 in white
+    sub = "bpm  " + name
+    y += 70
+    a.t(V((a.W - len(sub) * a.cw) // 2, y), sub, bl.MUTED)
+    # one block per beat; the current beat lights up, beat 1 in white
     n = nbeats(a)
-    gap = min(44, (a.W - 40) // n)
-    r = min(15, gap // 2 - 4)
-    x0 = (a.W - gap * (n - 1)) // 2
-    cy = y + hch + 62
+    y += a.lh + 14
+    w = (a.W - 24 + 6) // n
     for i in range(n):
         on = a.running and a.dots and i == a.beat
-        d.fill_circle(V(x0 + i * gap, cy), r + 2, bl.shade(col, 55))
-        d.fill_circle(V(x0 + i * gap, cy), r, (FG if i == 0 else col) if on else bl.PANEL)
-    snd = ("click on" if a.cfg.get("click") else "click off") if a.sound_ok else "no sound here"
+        d.fill_rectangle(V(12 + i * w, y), V(w - 6, 34),
+                         (FG if i == 0 else bl.shade(col, 150)) if on else bl.shade(col, 55 if i else 75))
+    y += 48
     split = [s[1] for s in SUBS if s[0] == a.sub][0]
-    st = "%s   %s   %s" % (a.sig, split, snd)
-    a.t(V((a.W - len(st) * a.cw) // 2, cy + r + 20), st, FG)
-    st = ("ramp +%d bpm every 4 bars" % a.ramp) if a.ramp else "ramp off"
-    a.t(V((a.W - len(st) * a.cw) // 2, cy + r + 20 + a.lh), st, bl.BARTEXT)
-    hw = a.W // a.hcols
-    y = a.bottom() - 26
-    for line in ("L/R tempo 5    Up/Dn tempo 1    T tap the tempo",
-                 "B beats    S split beats    R ramp    M click"):
-        a.t(V((a.W - len(line) * hw) // 2, y), line, bl.MUTED, F_HINT)
-        y += 12
+    snd = ("on" if a.cfg.get("click") else "off") if a.sound_ok else "no sound"
+    w = (a.W - 24 + 6) // 2
+    for i, (k, label, val, on) in enumerate((
+            ("B", "beats", a.sig, True), ("S", "split", split, a.sub > 1),
+            ("R", "ramp", "+%d / 4 bars" % a.ramp if a.ramp else "off", a.ramp > 0),
+            ("M", "click", snd, snd == "on"))):
+        look.tile(a, 12 + i % 2 * w, y + i // 2 * 44, w - 6, 38, k, label, val, on)
     a.end()
 
 

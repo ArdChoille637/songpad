@@ -22,7 +22,7 @@ Menus work like the Xbox 360 "blades" dashboard: a row of colored blades, one op
 
 Home blades: **Songs · Sets · Ideas · Tools · Settings**. Opening a song swaps in its own blades:
 **Lyrics · Chart · Tabs · Song · History**. Back closes the song and returns to Songs.
-Every editor shows its own keys in the bar at the bottom.
+Every editor shows its own keys in the bar at the bottom: the key in white, what it does in grey.
 
 A blade flip is a short slide that always shows the new blade's content, and any key press cuts
 it short, so the menu never waits for it. Settings has Smooth / Quick / Off.
@@ -31,8 +31,9 @@ it short, so the menu never waits for it. Settings has Smooth / Quick / Off.
 
 - **Song options** (Space or O on a song): Open, Rename, Pin to top, Duplicate, Add to a set, Delete.
 - **Lyrics**: one row per section. Inside a section: `1`-`7` drop a chord of the key at the cursor,
-  `0` clears it, Enter edits the words, `H` plays the chord at the cursor, `S` switches 7ths.
+  `0` clears it (the row at the top shows which key drops which chord), Enter edits the words, `H` plays the chord at the cursor, `S` switches 7ths.
   `R` suggests rhymes for the line, `T` shows words like the one at the cursor (see below).
+  While you type a line, SongPad counts its syllables and shows the line above to match.
   Space or O opens line options: New line below, Duplicate, Move up/down, Clear chords, Delete.
 - **Chart**: the whole song on one page. Enter opens it full screen: Left/Right transposes, and
   Enter (or Space) starts **play-along**: a one-bar count-in, then the current lyric line is
@@ -64,7 +65,7 @@ Remove. Songs shown from a set are read-only. Deleting a song removes it from ev
 - **Tuning notes**: plays the pitch each string should be at, to tune by ear. Standard, Drop D,
   half step down, Open G, DADGAD and bass. Enter sounds a string, `A` all of them in turn,
   `O` changes the octave (small speakers carry the higher octaves better).
-- **Metronome**: click with an accent on beat 1, beat dots, 2/4 3/4 4/4 6/8 (`B`), split beats
+- **Metronome**: click with an accent on beat 1, a light per beat, 2/4 3/4 4/4 6/8 (`B`), split beats
   into 8ths, triplets or 16ths (`S`), a practice ramp that adds 2, 5 or 10 bpm every 4 bars (`R`),
   tap tempo (`T`), mute (`M`). Opened from a song, it saves tempo and time back to the song.
 
@@ -125,6 +126,8 @@ songs: edit, transpose or delete them like your own.
   - `app.py` - the core: blades menu, popups, text entry, autosave
   - `scr_*.py` - one file per editor screen, loaded only while that screen is open (the two most
     recent stay in memory), which keeps RAM free for songs
+  - `look.py` - shared drawing: key hints, value rows, the text prompt, tiles, big numbers. Flat
+    rectangles and text only, because every fill costs time on the PicoCalc
   - `blades.py`, `shapes.py`, `theory.py`, `tabs.py`, `fmt.py`, `store.py` - pure logic, host-tested
   - `clock.py` - the one clock behind the metronome, the play-along and tab playback. A step
     is due on a fixed grid and the sound comes first: the screen is redrawn (over 100 ms

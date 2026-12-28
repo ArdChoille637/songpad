@@ -5,7 +5,7 @@ from picoware.system.buttons import (
 )
 from spad import theory, fmt, sylls
 from spad import blades as bl
-from spad.ui import V, FG, HI, YELLOW, GREEN, SELECT, DIGITS
+from spad.ui import V, FG, YELLOW, GREEN, F_HINT, SELECT, DIGITS
 
 
 def chords_now(a):
@@ -16,12 +16,18 @@ def chords_now(a):
 def draw(a):
     sc, d = a.sec, a.d
     lines = sc["lines"]
-    a.begin("%s  key %s" % (sc["label"], a.song["key"]),
+    a.begin("%s  %s %s" % (sc["label"], a.song["key"], a.song["mode"]),
             "1-7 chord  Ent text  Spc opts  R rhymes  T similar",
             "line %d/%d" % (a.line + 1, len(lines)))
     ch = chords_now(a)
-    a.t(V(4, a.body_top), " ".join("%d:%s" % (i + 1, c) for i, c in enumerate(ch))[: a.cols - 1], HI)
-    y = a.body_top + a.lh + 6
+    # the keys 1-7 and the chord each of them drops
+    cell, hw = (a.W - 8) // 7, a.W // a.hcols
+    for i, c in enumerate(ch):
+        x = 4 + i * cell
+        d.fill_rectangle(V(x, a.body_top - 2), V(cell - 2, a.lh + 3), bl.shade(a.accent(), 40))
+        a.t(V(x + 3, a.body_top + 3), "%d" % (i + 1), bl.MUTED, F_HINT)
+        a.t(V(x + 5 + hw, a.body_top), c.replace("dim", "o")[: (cell - 7 - hw) // a.cw], FG)
+    y = a.body_top + a.lh + 10
     rows = a.body_rows(y, a.lh * 2 + 2)
     first = max(0, min(a.line - rows // 2, len(lines) - rows))
     hi = bl.shade(a.accent(), 55)
@@ -30,11 +36,16 @@ def draw(a):
         sel = i == a.line
         if sel:
             d.fill_rectangle(V(0, y - 1), V(a.W, a.lh * 2), hi)
-        a.t(V(4, y), fmt.chord_row(ln)[: a.cols - 8], YELLOW)
-        a.t(V(4, y + a.lh), ln["t"][: a.cols - 8], FG)
-        a.t(V(a.W - 6 * a.cw, y + a.lh), "%ds" % sylls.line_syllables(ln["t"]), bl.MUTED)
+        # a line longer than the screen slides along with the cursor
+        w = a.cols - 2
+        off = max(0, a.col - w + 1) if sel else 0
+        crow, text = fmt.chord_row(ln)[off:], ln["t"][off:]
+        a.t(V(6, y), crow[: a.cols - 8], YELLOW)
+        a.t(V(6, y + a.lh), text[:w] if sel else bl.fit(text, w), FG)
+        n = "%d syl" % sylls.line_syllables(ln["t"])
+        a.t(V(a.W - 6 - len(n) * hw, y + 2), n, FG if sel else bl.MUTED, F_HINT)
         if sel:
-            cx = 4 + min(a.col, a.cols - 9) * a.cw
+            cx = 6 + (a.col - off) * a.cw
             d.fill_rectangle(V(cx, y + a.lh * 2 - 3), V(a.cw, 2), GREEN)
         y += a.lh * 2 + 2
     a.end()
@@ -47,7 +58,8 @@ def edit_text(a):
         ln["t"] = t
         ln["c"] = [c for c in ln["c"] if c[0] <= len(t)]
         a.col = min(a.col, len(t))
-    a.ask("Lyric line", ln["t"], done, 80)
+    a.ask("Line %d" % (a.line + 1), ln["t"], done, 80,
+          a.sec["lines"][a.line - 1]["t"] if a.line else "")
 
 
 def options(a):
