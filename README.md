@@ -66,15 +66,23 @@ it short, so the menu never waits for it. Settings has Smooth / Quick / Off.
     beats in a bar for each part by its accents (3 or 4). `O` > *Bars and time signature
     here* sets the beats in a bar by hand from any bar on, starts a new part or joins two.
     *Listen again: not the file's marks* is there for a file whose marks are wrong.
-  - **A quiet track gets a louder copy.** The PicoCalc plays sound through 1024 levels, and
-    a track that peaks at a tenth of full scale uses a hundred of them: quiet, and gritty.
-    After listening, SongPad writes a copy next to the file (`spXXXXXX.wav`, same length)
-    with the loud moments just under full scale, rounded to those levels with dither and
-    noise shaping, and plays that. It takes as much card space as the file (half of it
-    after *Quick*, which keeps one channel) and a while for a long track (the screen says
-    how long it took); **Back** skips it, and `O` makes it later or goes back to the file
-    itself. The file is never changed. Deleting the song or picking another file removes
-    the copy.
+  - **SongPad plays a copy of the track.** A track as music programs bounce it (44100 or
+    48000 a second, stereo) is more than the PicoCalc can read from the card while it
+    plays: Picoware takes it in some 560 small reads a second, and the sound breaks up and
+    drags. After listening, SongPad writes a copy next to the file (`spXXXXXX.wav`, same
+    length) and plays that: one channel, half the rate from 40000 a second up (what half
+    the rate cannot hold is filtered out first), and laid out so that Picoware gets its
+    sound in one read where the track takes three, some 90 a second. A **quiet track**
+    comes out louder too. The PicoCalc plays sound through 1024 levels, and a track that
+    peaks at a tenth of full scale uses a hundred of them: quiet, and gritty. The copy has
+    the loud moments just under full scale and is rounded to those levels with dither. It
+    takes a quarter of the file's card space for such a track, and a while to make (the
+    screen says how long it took); **Back** skips it, and `O` makes it later or goes back
+    to the file itself. The file is never changed. Deleting the song or picking another
+    file removes the copy. A song that got its track before 2.5 gets the new copy the
+    next time its track is opened. A file that is light and loud already (one channel, 16
+    bits, under 40000 a second, its sound starting on a block of the card) is played as
+    it is.
   - Stopped, **Left/Right** step through the bars, `B` makes the lyrics start at the bar shown,
     and `M` moves beat 1 by a beat in the part under the line (a kick on every beat sounds
     the same on 1 and on 3, so that one is yours to say).
@@ -82,7 +90,7 @@ it short, so the menu never waits for it. Settings has Smooth / Quick / Off.
     own times; the others get one line per bar (or 2 or 4, in the options).
   - `O`: bars per line, bars and time signature, double or half tempo, move the grid half a
     beat or 10 ms, use the track's tempo for the song, forget the taps, listen again, the
-    louder copy, another file.
+    copy to play, another file.
   - Files: PCM WAV, 8, 16 or 24 bit, mono or stereo (what Picoware can play). MP3 will not
     do: Picoware can play it, but an app cannot get at its sound to look at it. Timing that
     drifts (a band without a click) is followed beat by beat and marked "loose", steady
@@ -323,9 +331,10 @@ songs: edit, transpose or delete them like your own.
     needs room for a whole file at a time to load it.
   - `wave.py` - reads a WAV's header and marks, and holds the grid of beats, bars and parts
     while a track is open. `flow.py` - puts lines and syllables on that grid.
-  - `loud.py` - the louder copy: gain from the level only 1 step in 500 goes over, a soft
-    bend above 85% of full scale, dither, and noise shaping for files of 30 kHz and up. A
-    viper loop too.
+  - `loud.py` - the copy that is played: one channel, half the rate behind a filter (47
+    taps, flat to 0.84 of what the lower rate holds, 60 dB down from 1.16), a header that
+    puts the sound on a block of the card; gain from the level only 1 step in 500 goes
+    over, a soft bend above 85% of full scale, dither. Viper loops too.
   - `scr_wave.py`, `wave_view.py` - the Track screen: its keys and menus, and its picture.
   - `pack.py` - song packs and backups: writes and reads them a piece at a time.
     `take.py` - checks every value in a pack before a song is made of it, and takes in a
@@ -367,7 +376,7 @@ songs: edit, transpose or delete them like your own.
   muse.json                    themes, mood and rhyme scheme (made again when missing)
   track.bin                    what was heard in the song's WAV: one line of JSON (tempo,
                                beats, bars, parts), then the waveform. The WAV stays where
-                               it is, with its louder copy beside it; song.json has both
+                               it is, with the copy that is played beside it; song.json has both
                                paths, the taps and the grid settings
   sections/0/c0a1b2.json ...   numbered folders 0 to 5, up to 6 files in each
   tabs/0/t0c3d4.json ...       the same
@@ -418,15 +427,17 @@ songs: edit, transpose or delete them like your own.
   WAV file, silence, noise, tempo and time signature changes with and without marks) and
   checks the tempo, each beat, beat 1, the parts, the memory used for a long track, that
   the machine-code loops stay inside 32 bits, and where lyrics land.
-- `tests/test_loud.py` checks the louder copy on sound made there: how loud it comes out,
-  that every sample sits on one of the PicoCalc's 1024 levels, where the rounding noise
-  goes, silence, peaks, every kind of file, and a card that stops reading or writing.
+- `tests/test_loud.py` checks the copy that is played on sound made there: one channel
+  and half the rate with nothing moved in time, what the filter lets through and keeps
+  out, the layout Picoware's reader wants, how loud it comes out, that every sample sits
+  on one of the PicoCalc's 1024 levels, silence, peaks, every kind of file, and a card
+  that stops reading or writing.
 - `tests/test_track.py` runs the Track screen in the app with stand-ins for the card, the
   sound and the display, on a clock of its own: listening and copying, the page of bars,
   that the picture after many small redraws is the one a whole redraw gives, that the
   play line stays with the sound to the end of the track, and the keys and menus.
 - `tests/scripts/sim.sh track` - puts such a track on the simulator's card, listens to it,
-  plays it with lyrics, taps lines and goes through the options and the louder copy.
+  plays it with lyrics, taps lines and goes through the options and the copy to play.
 - `tests/test_seal.py` runs the cryptography against the examples printed in the standards
   (FIPS 197, SP 800-38A, RFC 4231, 5869, 4648, 6238) and the packing against Python's zlib,
   both ways.

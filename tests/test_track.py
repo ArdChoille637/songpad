@@ -1,7 +1,7 @@
 """The Track screen (scr_wave.py) in the app itself, with stand-ins for the card, the
 sound and the display. The display keeps every pixel, so that what is on it after many
 small redraws can be held against a redraw of the whole screen."""
-import gc, os, random, shutil, sys, tempfile, time, unittest
+import gc, os, random, shutil, struct, sys, tempfile, time, unittest
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "apps"))
 import test_prompt  # noqa: F401  (sets up stand-ins for the picoware modules)
@@ -82,11 +82,16 @@ class Screen:
 
 
 class Card:
-    """Picoware's card, in a folder."""
+    """Picoware's card, in a folder. `seen`: every file it was asked about, in order."""
     def __init__(self, root):
         self.r, self.free, self.full_at, self.wrote = root, 10 ** 9, None, 0
+        self.seen = []
 
-    def p(self, path): return self.r + path
+    used = property(lambda self: len(self.seen))
+
+    def p(self, path):
+        self.seen.append(path)
+        return self.r + path
     def exists(self, path): return os.path.exists(self.p(path))
     def size(self, path): return os.path.getsize(self.p(path))
     def mkdir(self, path): os.mkdir(self.p(path)); return True
@@ -116,12 +121,14 @@ class Card:
         return open(self.p(path), "r+b")
 
     def file_readinto(self, f, buf):
+        self.seen.append("(an open file)")
         World.ms += 12       # (the card takes its time)
         return f.readinto(buf)
     def file_seek(self, f, at): f.seek(at); return True
     def file_close(self, f): f.close()
 
     def file_write(self, f, data, mode="w"):
+        self.seen.append("(an open file)")
         self.wrote += len(data)
         World.ms += 40
         if self.full_at is not None and self.wrote > self.full_at:
@@ -267,22 +274,33 @@ class Base(unittest.TestCase):
         return [n for n in os.listdir(self.root + "/music") if loud.is_copy(n)]
 
 
-class TheLouderCopy(Base):
+def light_track():
+    """One that Picoware plays easily as it is: one channel, 16 bits, a low rate, loud,
+    and its sound starts on a block of the card."""
+    if "e" not in _made:
+        _made["e"] = tw.wav(tw.track(100, 8)[0], 16, 1, extra=b"JUNK" + struct.pack("<I", 460) + bytes(460))
+    return _made["e"]
+
+
+class TheCopy(Base):
     def test_a_quiet_track_gets_a_copy_and_that_is_what_plays(self):
-        w = self.open()
+        self.open()
         c = self.a.song["wav"]
         self.assertEqual(c["p"], "/music/take 3 (rough mix).wav")
         self.assertEqual(self.copies(), [c["l"].split("/")[-1]])
-        self.assertIn("Louder copy made", self.a.msg)
+        self.assertIn("Copy to play made in", self.a.msg)
         self.assertIn("+18 dB", self.a.msg)
-        # the copy is a WAV of the same length, and loud
+        self.assertLessEqual(len(self.a.msg), 37)
+        # the copy is a WAV of the same length with one channel, laid out for the
+        # card, and loud
         data = self.card.read(c["l"], "rb")
         info = wave.parse(lambda at, n: data[at:at + n], len(data))
         src = self.WAV()
-        self.assertEqual(info[:3] + info[4:], wave.parse(lambda at, n: src[at:at + n], len(src))[:3]
-                         + (info[4],))
-        self.assertEqual(info[4], len(src) - 44 - (len(src) - 44 - info[4]))
-        self.assertEqual(self.card.size(c["l"]), loud.size(wave.parse(lambda at, n: src[at:at + n], len(src))))
+        was = wave.parse(lambda at, n: src[at:at + n], len(src))
+        self.assertEqual(was[:3], (tw.RATE, 2, 16))
+        self.assertEqual(info, (tw.RATE, 1, 16, 512, was[4] // 2))
+        self.assertTrue(loud.light(info))
+        self.assertEqual(self.card.size(c["l"]), loud.size(was))
         self.key(ENTER)
         self.assertEqual(self.snd.played, [c["l"]])
         self.key(ENTER)
@@ -294,12 +312,10 @@ class TheLouderCopy(Base):
                          "take 3 (rough mix).wav")
         self.assertEqual(len([x for x in self.a.wv["list"] if x[-1] != "/"]), 1)
 
-    def test_quick_listening_makes_the_copy_with_one_channel(self):
+    def test_quick_listening_makes_the_same_copy(self):
         self.open(quick=True)
         c = self.a.song["wav"]
-        data = self.card.read(c["l"], "rb")
-        self.assertEqual(wave.parse(lambda at, n: data[at:at + n], len(data))[1], 1)
-        self.assertLess(len(data), len(self.WAV()) * 0.51)
+        self.assertEqual(self.card.size(c["l"]), loud.size(tw.info(self.WAV())))
 
     def test_back_leaves_the_copy_out_and_the_menu_makes_it_later(self):
         a = self.a
@@ -310,6 +326,8 @@ class TheLouderCopy(Base):
         self.key(BACK)
         self.assertEqual((a.wv["m"], self.copies()), ("view", []))
         self.assertNotIn("l", a.song["wav"])
+        self.assertIn("O makes one", a.msg)
+        self.assertLessEqual(len(a.msg), 37)
         self.snd.length = a.wv["r"]["ms"]
         self.key(ENTER)
         self.assertEqual(self.snd.played, ["/music/take 3 (rough mix).wav"])
@@ -320,9 +338,14 @@ class TheLouderCopy(Base):
         self.idle()
         self.until()
         self.assertEqual(self.copies(), [])
+        # ... nor does coming back to the song later
+        self.key(BACK)
+        a.go("wave")
+        self.idle()
+        self.assertEqual((a.wv["m"], self.copies()), ("view", []))
         # ... but the menu does
         self.key(KEY_O)
-        self.pick("Make a louder copy (+18 dB)")
+        self.pick("Make a copy to play (+18 dB)")
         self.idle()
         self.until()
         self.assertEqual(len(self.copies()), 1)
@@ -348,6 +371,8 @@ class TheLouderCopy(Base):
         self.until()
         self.assertEqual(self.a.song["wav"]["l"], first)
         self.assertEqual(self.card.wrote, wrote)
+        # ... and the song on the card says so, whenever SongPad is closed
+        self.assertEqual(self.a.store.load_song(self.sid)["wav"].get("l"), first)
 
     def test_a_copy_that_was_taken_off_the_card_is_not_missed(self):
         self.open()
@@ -361,10 +386,11 @@ class TheLouderCopy(Base):
         self.open()
         self.assertEqual(self.copies(), [])
         self.assertIn("No room", self.a.msg)
+        self.assertLessEqual(len(self.a.msg), 37)
         self.vm.storage.free = 10 ** 9
-        self.vm.storage.full_at = 300000
+        self.vm.storage.full_at = 100000
         self.key(KEY_O)
-        self.pick("Make a louder copy")
+        self.pick("Make a copy to play")
         self.idle()
         self.until()
         self.assertEqual(self.copies(), [])          # what was written is taken off again
@@ -382,22 +408,125 @@ class TheLouderCopy(Base):
     def test_only_its_own_copy_is_ever_named_in_a_song(self):
         ok = self.a.store._wav_ok
         base = {"p": "/music/a.wav"}
-        self.assertTrue(ok(dict(base, l="/music/sp0a1b2c.wav", o=1)))
+        self.assertTrue(ok(dict(base, l="/music/sp0a1b2c.wav", o=1, v=2)))
         for bad in ("/music/a.wav", "/other/sp0a1b2c.wav", "/music/../sp0a1b2c.wav", "/music/sp0a1b2c.txt",
                     "sp0a1b2c.wav", 7, "/picoware/songpad/index.json"):
             self.assertFalse(ok(dict(base, l=bad)), bad)
         self.assertFalse(ok(dict(base, o="1")))
+        self.assertFalse(ok(dict(base, v="2")))
+
+    def test_while_it_plays_songpad_leaves_the_card_alone(self):
+        # (Picoware reads the sound from the card on its other core: whatever
+        # SongPad read or wrote then would hold that up)
+        w = self.open()
+        self.key(ENTER)
+        used = self.card.used
+        for _ in range(40):
+            self.idle(50)
+        self.key(KEY_M)
+        self.idle(50, 10)
+        self.assertNotEqual(w["t0"], None)
+        self.assertEqual(self.card.used, used)
+
+
+class ATrackFromBefore(Base):
+    """A song that got its track in SongPad 2.0 to 2.4: its copy, if it has one, was
+    made for loudness alone, as heavy to play as the track."""
+
+    def before(self, **kw):
+        self.open()
+        a = self.a
+        c = a.song["wav"]
+        old = c.pop("l")
+        c.pop("v", None)
+        with open(self.root + old, "wb") as f:      # as 2.4 wrote it: 44 bytes, then stereo
+            f.write(loud_track()[:44] + bytes(7000))
+        c.update(kw)
+        if kw.get("l") == "old":
+            c["l"] = old
+        a.save_song()
+        self.key(BACK)
+        return old
+
+    def test_its_old_copy_is_replaced_by_one_that_plays(self):
+        old = self.before(l="old")
+        a = self.a
+        a.go("wave")
+        self.idle()
+        self.assertEqual(a.wv["m"], "copy")
+        self.until()
+        c = a.song["wav"]
+        self.assertEqual((c["l"], c["v"]), (old, 2))
+        self.assertEqual(self.card.size(old), loud.size(tw.info(self.WAV())))
+        self.snd.length = a.wv["r"]["ms"]
+        self.key(ENTER)
+        self.assertEqual(self.snd.played, [old])
+        self.key(ENTER)
+        # ... once: the next time the song's track opens at once
+        self.key(BACK)
+        wrote = self.card.wrote
+        a.go("wave")
+        self.idle()
+        self.assertEqual(a.wv["m"], "view")
+        self.assertEqual(self.card.wrote, wrote)
+
+    def test_the_file_itself_was_chosen_for_its_loudness_only(self):
+        self.before(o=1)
+        a = self.a
+        a.go("wave")
+        self.idle()
+        self.assertEqual(a.wv["m"], "copy")
+        self.until()
+        self.assertEqual((a.song["wav"].get("o"), a.song["wav"]["v"]), (None, 2))
+        self.assertEqual(len(self.copies()), 1)
 
 
 class ALoudTrack(Base):
     WAV = staticmethod(loud_track)
+
+    def test_gets_a_copy_too_because_of_how_the_file_is_laid_out(self):
+        self.open()
+        c = self.a.song["wav"]
+        self.assertEqual(self.copies(), [c["l"].split("/")[-1]])
+        self.assertIn("Copy to play made in", self.a.msg)
+        self.assertNotIn("dB", self.a.msg)
+        data = self.card.read(c["l"], "rb")
+        self.assertTrue(loud.light(tw.info(data)))
+        # as loud as it was
+        was = tw.info(self.WAV())
+        self.assertEqual(tw.info(data)[4], was[4])
+        src = struct.unpack("<2000h", self.WAV()[was[3] + 8000:was[3] + 12000])
+        got = struct.unpack("<2000h", data[512 + 8000:512 + 12000])
+        self.assertAlmostEqual(sum(abs(v) for v in got) / sum(abs(v) for v in src), 1, delta=0.02)
+        self.key(KEY_O)
+        self.pick("Play the file itself")
+        self.key(KEY_O)
+        self.pick("Make a copy to play")
+        self.idle()
+        self.until()
+        self.assertEqual(len(self.copies()), 1)
+
+
+class ALightTrack(Base):
+    WAV = staticmethod(light_track)
 
     def test_is_played_as_it_is(self):
         self.open()
         self.assertEqual(self.copies(), [])
         self.assertIn("Heard in", self.a.msg)
         self.key(KEY_O)
-        self.assertFalse([t for t, _ in self.a.pop["i"] if "louder" in t or "itself" in t])
+        self.assertFalse([t for t, _ in self.a.pop["i"] if "copy" in t or "itself" in t])
+        self.key(BACK)
+        self.key(ENTER)
+        self.assertEqual(self.snd.played, ["/music/take 3 (rough mix).wav"])
+        self.key(ENTER)
+        # ... and SongPad does not look at the file again each time the track opens
+        self.key(BACK)
+        used = self.card.used
+        self.a.go("wave")
+        self.idle()
+        self.assertEqual(self.a.wv["m"], "view")
+        self.assertNotIn("/music/take 3 (rough mix).wav", self.card.seen[used:])
 
 
 class ThePage(Base):

@@ -227,7 +227,7 @@ def words(a, y, i, cur, on):
 
 
 def bar_screen(a, title, hint, pct):
-    """A progress bar: listening, or making the louder copy."""
+    """A progress bar: listening, or making the copy to play."""
     a.begin(title, hint)
     y, wd = a.H // 2 - 14, a.W - 40
     a.d.fill_rectangle(V(20, y), V(wd, 16), bl.shade(a.accent(), 40))
@@ -255,7 +255,7 @@ def draw(a):
         return
     if w["m"] == "copy":
         w["pct"] = w["c"].pct
-        bar_screen(a, "Making a louder copy", "Back: play the file as it is", w["pct"])
+        bar_screen(a, "Making a copy to play", "Back: play the file as it is", w["pct"])
         return
     on = w["t0"] is not None
     g, s = w["g"], w.get("scr")

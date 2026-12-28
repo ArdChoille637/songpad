@@ -12,7 +12,7 @@ HEAD = 21             # the magic, a byte of flags and 16 bytes of salt
 TAG = 32
 MOST = 4 << 20        # the largest pack, and the most that one may unpack to
 LINE = 1 << 16        # the longest line in it
-WAV_KEYS = "pqmbrnhsxk"  # the track settings that travel (not the louder copy)
+WAV_KEYS = "pqmbrnhsxk"  # the track settings that travel (not the copy that is played)
 
 
 class BadPack(Exception):

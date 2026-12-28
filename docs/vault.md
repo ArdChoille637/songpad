@@ -95,7 +95,7 @@ Under `/picoware/songpad`:
 
 Folder names, file names, sizes and dates are not hidden: they show how many songs
 there are, how many sections each has and when they were written, not what they say.
-WAV files in `/music`, and the louder copies SongPad makes of them, are not encrypted.
+WAV files in `/music`, and the copies SongPad makes of them to play, are not encrypted.
 A song pack or a backup is encrypted only when it is made with a song key
 ([song-pack.md](song-pack.md)); the settings, sealed with the rest, keep that key.
 

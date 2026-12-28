@@ -7,7 +7,7 @@ right*4  down*8  enter  wait:10
 left*4
 up  enter
 right*3  down*7  enter  wait:10
-# -- /music: pick the file, listen accurately; the quiet track gets a louder copy
+# -- /music: pick the file, listen accurately; the track gets a copy to play
 down  enter  enter  wait:200
 # -- move through the bars, put the lyrics at bar 3, play (the copy), stop
 right*2  b  wait:4
@@ -20,9 +20,9 @@ o  enter
 o  down  enter  enter  down  enter
 o  down*3  enter
 o  down*2  enter
-# -- play the file itself, then a louder copy after all
+# -- play the file itself, then a copy to play after all
 o  up*2  enter
 o  up*2  enter  wait:60
-# -- listen again, quick (its copy has one channel), and play
+# -- listen again, quick (the copy is there already), and play
 o  up*4  enter  wait:200
 enter  wait:40

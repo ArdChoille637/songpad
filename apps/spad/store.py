@@ -377,10 +377,10 @@ class Store:
             return False
         if not (isinstance(m, list) and len(m) < 2000):
             return False
-        for v in [w.get(k, 0) for k in "qhsnbrko"] + m:
+        for v in [w.get(k, 0) for k in "qhsnbrkov"] + m:
             if type(v) is not int:
                 return False
-        lc = w.get("l")  # its louder copy: a file that loud.py made, beside it
+        lc = w.get("l")  # the copy that is played: a file that loud.py made, beside it
         if lc is not None:
             from spad import loud
             if not (isinstance(lc, str) and lc[:lc.rfind("/") + 1] == p[:p.rfind("/") + 1]
@@ -445,7 +445,7 @@ class Store:
             self._wipe(d + "/" + sub)
         song = self.read_json(d + "/song.json")
         w = song.get("wav") if isinstance(song, dict) else None
-        if self._wav_ok(w) and w.get("l"):  # the louder copy of its track
+        if self._wav_ok(w) and w.get("l"):  # the copy of its track that is played
             self._drop(w["l"])
         self._drop(d + "/song.json")
         self._drop(d + "/muse.json")

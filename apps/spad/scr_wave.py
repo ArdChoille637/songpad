@@ -1,7 +1,7 @@
 # Track: a WAV file from the card with its waveform, its beats and the lyrics on them.
 # hear.py listens to the file once; after that it opens at once. While it plays, a line
 # runs over the waveform and the words follow, syllable by syllable. A quiet file gets
-# a louder copy to play (loud.py).
+# a louder copy to play, and every file one that the PicoCalc can keep up with (loud.py).
 #
 # Picoware plays a WAV on its second core and cannot say how far it is, so the time is
 # counted here from the moment it starts. It always starts at the top, for the same reason.
@@ -26,6 +26,7 @@ def enter(a):
         if got and wave.usable(got[0]) and got[0].get("p") == cfg["p"]:
             w["r"], w["pk"] = got
             plan(a)
+            louder(a)  # (a track from before 2.5 has no copy that plays well)
             return
         if a.vm.storage.exists(cfg["p"]):
             listen(a, cfg["p"], cfg.get("q", 0))
@@ -218,7 +219,7 @@ def scan_tick(a):
         drop_file(a)
         was = w.pop("was", None)
         if was and was.get("l") and was["p"] != w["path"]:
-            try:  # the louder copy of the file this song had before
+            try:  # the copy of the file this song had before
                 a.vm.storage.remove(was["l"])
             except Exception:
                 pass
@@ -233,34 +234,44 @@ def scan_tick(a):
             a.flash("Heard in %d s: %.1f bpm" % (a.since(w["since"]) // 1000, w["r"]["bpm"]))
         w["m"], w["at"] = "view", 0.0
         plan(a)
+        louder(a)
         a.save_song()  # which file it is, so that the track is there next time
         w["chg"] = False
         a.dirty = True
-        louder(a)
     elif ln.pct >= w["pct"] + 4:
         a.dirty = True
 
 
-# ---------------------------------------------------------------- the louder copy
+# ---------------------------------------------------------------- the copy to play
 def louder(a, asked=False):
-    """Start making the louder copy of a quiet track (loud.py), unless it is there."""
+    """Start making the copy that is played in the track's place (loud.py): louder where
+    the track is quiet, and light enough for the PicoCalc. Unless it is there, the
+    track needs none, or it is not wanted."""
     w, c = a.wv, a.song["wav"]
-    g = loud.gain(w["r"].get("top", 32767))
-    if not g or (c.get("o") and not asked):  # loud enough, or told to leave it be
-        return
     st = a.vm.storage
+    old = None
+    if c.get("v") != 2:  # from before 2.5: a copy for loudness alone, as heavy as the track
+        old = c.pop("l", None)
+        c.pop("o", None)
+    if c.get("l") or (c.get("o") and not asked) or not st.exists(c["p"]):
+        return
+    g = loud.gain(w["r"].get("top", 32767))
     f = f2 = dst = None
     try:
         def read(at, n):
             return st.read(c["p"], "rb", at, n)
         size = st.size(c["p"])
         info = wave.parse(read, size)
-        mono = bool(c.get("q")) and info[1] == 2  # quick: half the writing
+        if not g and loud.light(info):  # it plays well as it is
+            change(a, o=2, v=2)
+            return
         dst = loud.name(c["p"], size)
-        want = loud.size(info, mono)
+        want = loud.size(info)
+        if old and old != dst and st.exists(old):
+            st.remove(old)
         if st.exists(dst):
             if st.size(dst) == want:  # made before, maybe for another song
-                change(a, l=dst, o=None)
+                change(a, l=dst, o=None, v=2)
                 return
             st.remove(dst)
         try:
@@ -269,20 +280,20 @@ def louder(a, asked=False):
             room = 0  # (cannot tell: the writing will)
         if room and room < want + 1048576:
             dst = None
-            a.flash("No room on the card for a louder copy")
+            a.flash("No room on the card for the copy")
             return
         f = st.file_open(c["p"])
         f2 = st.file_open(dst)
         w["c"] = loud.Copier(lambda buf: st.file_readinto(f, buf), lambda at: st.file_seek(f, at),
-                             lambda b: st.file_write(f2, b, "b"), info, g, mono)
+                             lambda b: st.file_write(f2, b, "b"), info, g)
         w["f"], w["f2"], w["cp"], w["gain"] = f, f2, dst, g
         w["m"], w["pct"], w["since"] = "copy", -1, a.now()
         a.dirty = True
     except Exception as e:
-        print("[SongPad] louder copy:", type(e).__name__, e)
+        print("[SongPad] copy to play:", type(e).__name__, e)
         w["f"], w["f2"], w["cp"] = f, f2, dst
         end_copy(a, False)
-        a.flash("Could not make the louder copy")
+        a.flash("Could not make the copy to play")
 
 
 def end_copy(a, whole):
@@ -297,7 +308,7 @@ def end_copy(a, whole):
                 pass
     dst, w["cp"], w["c"] = w.get("cp"), None, None
     if whole:
-        change(a, l=dst, o=None)
+        change(a, l=dst, o=None, v=2)
         a.save_song()
         w["chg"] = False
     elif dst:
@@ -320,14 +331,14 @@ def copy_tick(a):
         while not done and a.since(t0) < SLICE:
             done = c.step()
     except Exception as e:
-        print("[SongPad] louder copy:", type(e).__name__, e)
+        print("[SongPad] copy to play:", type(e).__name__, e)
         end_copy(a, False)
-        a.flash("Could not write the louder copy")
+        a.flash("Could not write the copy to play")
         return
     if done:
         end_copy(a, True)
-        a.flash("Louder copy made in %d s (+%d dB)"
-                % (a.since(w["since"]) // 1000, int(loud.db(w["gain"]) + 0.5)))
+        a.flash("Copy to play made in %d s" % (a.since(w["since"]) // 1000)
+                + (" (+%d dB)" % int(loud.db(w["gain"]) + 0.5) if w["gain"] else ""))
     elif c.pct >= w["pct"] + 2:
         a.dirty = True
 
@@ -339,7 +350,7 @@ def no_copy(a):
         a.vm.storage.remove(c["l"])
     except Exception:
         pass
-    change(a, l=None, o=1)
+    change(a, l=None, o=1, v=2)
 
 
 # ---------------------------------------------------------------- playing
@@ -527,8 +538,9 @@ def options(a):
     up = loud.gain(a.wv["r"].get("top", 32767))
     if c.get("l"):
         items.append(("Play the file itself, not the copy", lambda: no_copy(a)))
-    elif up:
-        items.append(("Make a louder copy (+%d dB)" % int(loud.db(up) + 0.5), lambda: louder(a, True)))
+    elif c.get("o") != 2:  # (2: the file plays well as it is)
+        items.append(("Make a copy to play" + (" (+%d dB)" % int(loud.db(up) + 0.5) if up else ""),
+                      lambda: louder(a, True)))
     items.append(("Another file", lambda: browse(a, c["p"][:c["p"].rfind("/")] or "/")))
     a.popup("Track", items)
 
@@ -557,8 +569,8 @@ def key(a, b):
     if w["m"] == "copy":
         if b == BUTTON_BACK:
             end_copy(a, False)
-            change(a, o=1)
-            a.flash("No louder copy. O makes one later")
+            change(a, o=1, v=2)
+            a.flash("No copy to play. O makes one later")
         return
     g, on = w["g"], w["t0"] is not None
     a.msg = ""  # (the note at the bottom has been read by now)
@@ -599,7 +611,7 @@ def key(a, b):
 
 def shut(a):
     """SongPad is closing, or this screen failed: nothing stays open on the card, and
-    no half of a louder copy stays on it."""
+    no half of a copy stays on it."""
     w = a.wv
     if w:
         if w["m"] == "copy":

@@ -10,3 +10,7 @@ def ptr8(b):
 
 def ptr32(b):
     return memoryview(b).cast("i") if isinstance(b, bytearray) else b
+
+
+def ptr16(b):
+    return memoryview(b).cast("H") if isinstance(b, bytearray) else b

@@ -21,7 +21,7 @@ fi
 wav="$pw/simulator/sdcard/music/sp-test.wav"
 restore() {
     rm -rf "$data"
-    if [ "$name" = track ]; then  # the track, and the louder copies SongPad made of it
+    if [ "$name" = track ]; then  # the track, and the copies SongPad made of it
         rm -f "$wav" "${wav%/*}"/sp[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].wav
     fi
     if [ -e "$keep" ]; then mv "$keep" "$data"; fi
