@@ -36,6 +36,17 @@ def _rid(n=3):
         return "".join("%02x" % random.randint(0, 255) for _ in range(n))
 
 
+def ok_id(x):
+    """Ids become file names, so nothing but short plain ones is let through: an id
+    like "../../x" in a damaged or doctored file must never lead out of the songs."""
+    if not isinstance(x, str) or not 2 <= len(x) <= 12:
+        return False
+    for c in x:
+        if c not in "0123456789abcdefghijklmnopqrstuvwxyz":
+            return False
+    return True
+
+
 def _sig(text):
     import hashlib
     h = hashlib.sha256(text.encode()).digest()
@@ -46,6 +57,7 @@ class Store:
     def __init__(self, st, root=ROOT):
         self.st = st
         self.root = root
+        self.rescued = False  # a file was unreadable and its history was used instead
         self._last = {}  # path -> last JSON written (skip identical writes, saves SD wear)
         self._mk(root)
         self._mk(root + "/songs")
@@ -62,17 +74,26 @@ class Store:
                     self.st.mkdir(cur)
 
     def read_json(self, path, default=None):
-        try:
-            if not self.st.exists(path):
-                return default
-            raw = self.st.read(path)
-            if isinstance(raw, bytes):
-                raw = raw.decode()
-            if not raw:
-                return default
-            return _js().loads(raw)
-        except Exception:
-            return default
+        """What a file holds, or `default` when it is missing or damaged. Running out of
+        memory is neither: that is raised, or the file would be taken for damaged and
+        written over."""
+        for again in (True, False):
+            try:
+                if not self.st.exists(path):
+                    return default
+                raw = self.st.read(path)
+                if isinstance(raw, bytes):
+                    raw = raw.decode()
+                if raw:
+                    return _js().loads(raw)
+            except MemoryError:
+                if not again:
+                    raise
+                import gc
+                gc.collect()
+            except Exception:
+                pass
+        return default
 
     def write_json(self, path, obj):
         s = _js().dumps(obj)
@@ -115,10 +136,30 @@ class Store:
 
     # ---- songs -------------------------------------------------------
     def _sd(self, sid):
+        if not ok_id(sid):
+            raise ValueError("bad song id")
         return "%s/songs/%s" % (self.root, sid)
 
     def index(self):
-        return self.read_json(self.root + "/index.json", [])
+        """The song list: [{"id", "t": title, "p": pinned}]."""
+        got = self.read_json(self.root + "/index.json")
+        if isinstance(got, list):
+            return [e for e in got if isinstance(e, dict) and ok_id(e.get("id"))
+                    and isinstance(e.get("t"), str)]
+        return self._reindex()
+
+    def _reindex(self):
+        """The list is missing or damaged (the power went while it was being written):
+        make it again from the song folders, or every song would seem to be gone."""
+        idx = []
+        for sid in sorted(self._ls(self.root + "/songs")):
+            if ok_id(sid):
+                s = self.load_song(sid)
+                if s:
+                    idx.append({"id": sid, "t": s["title"]})
+        if idx:
+            self._save_index(idx)
+        return idx
 
     def _save_index(self, idx):
         self.write_json(self.root + "/index.json", idx)
@@ -151,7 +192,10 @@ class Store:
 
     def sets(self):
         got = self.read_json(self.root + "/sets.json", [])
-        return got if isinstance(got, list) else []
+        if not isinstance(got, list):
+            return []
+        return [s for s in got if isinstance(s, dict) and isinstance(s.get("name"), str)
+                and isinstance(s.get("songs"), list) and "id" in s]
 
     def save_sets(self, sets):
         return self.write_json(self.root + "/sets.json", sets)
@@ -181,7 +225,37 @@ class Store:
         return song
 
     def load_song(self, sid):
-        return self.read_json(self._sd(sid) + "/song.json")
+        """A song, checked, or None. When its file is damaged: as its history has it."""
+        if not ok_id(sid):
+            return None
+        s = self._checked(self.read_json(self._sd(sid) + "/song.json"), sid)
+        if not s:
+            s = self._checked((self._newest(sid) or {}).get("song"), sid)
+            self.rescued = self.rescued or bool(s)
+        return s
+
+    @staticmethod
+    def _checked(s, sid):
+        """Song data with every field the app counts on, of the right kind."""
+        if not isinstance(s, dict) or not isinstance(s.get("order"), list):
+            return None
+        s["id"] = sid
+        for k, v in (("title", "Untitled"), ("key", "C"), ("mode", "major"), ("time", "4/4"),
+                     ("tempo", 100), ("capo", 0), ("tabs", [])):
+            if not isinstance(s.get(k), type(v)):
+                s[k] = v
+        s["tempo"] = max(30, min(260, s["tempo"]))
+        s["order"] = [x for x in s["order"] if ok_id(x)]
+        s["tabs"] = [x for x in s["tabs"] if ok_id(x)]
+        return s
+
+    def _newest(self, sid):
+        """The latest revision that can still be read, or None."""
+        for e in self.revisions(sid):
+            body = self.read_json(self._rev(sid, e))
+            if isinstance(body, dict) and isinstance(body.get("song"), dict):
+                return body
+        return None
 
     # What the app worked out about a song (themes, mood, rhyme scheme: see muse.py). Not
     # in song.json, so that working it out does not count as a change to the song.
@@ -256,6 +330,8 @@ class Store:
         """File of a section (kind "sections") or tab ("tabs"). Ids made since 1.4 are
         6 characters and the second one names their sub-folder; older ids are 5
         characters and their files sit directly in the folder."""
+        if not ok_id(iid):
+            raise ValueError("bad id")
         d = "%s/%s" % (self._sd(song_id), kind)
         if len(iid) > 5:
             return "%s/%s/%s.json" % (d, iid[1], iid)
@@ -292,7 +368,14 @@ class Store:
         return sec
 
     def load_section(self, song_id, sec_id):
-        return self.read_json(self._item(song_id, "sections", sec_id))
+        s = self.read_json(self._item(song_id, "sections", sec_id))
+        if not isinstance(s, dict) or not isinstance(s.get("lines"), list):
+            s = ((self._newest(song_id) or {}).get("secs") or {}).get(sec_id)
+            if not s:
+                return None
+            self.rescued = True
+        s["id"] = sec_id
+        return s
 
     def save_section(self, song_id, sec):
         return self.write_json(self._item(song_id, "sections", sec["id"]), sec)
@@ -322,7 +405,14 @@ class Store:
         return tab
 
     def load_tab(self, song_id, tid):
-        return self.read_json(self._item(song_id, "tabs", tid))
+        t = self.read_json(self._item(song_id, "tabs", tid))
+        if not isinstance(t, dict) or not isinstance(t.get("bars"), list):
+            t = ((self._newest(song_id) or {}).get("tabs") or {}).get(tid)
+            if not t:
+                return None
+            self.rescued = True
+        t["id"] = tid
+        return t
 
     def save_tab(self, song_id, tab):
         return self.write_json(self._item(song_id, "tabs", tab["id"]), tab)
@@ -360,7 +450,9 @@ class Store:
 
     def revisions(self, sid):
         """Newest first: [{'seq','ts','why','ns','nt'}]."""
-        return list(reversed(self.read_json(self._hd(sid) + "/index.json", [])))
+        got = self.read_json(self._hd(sid) + "/index.json", [])
+        return [e for e in reversed(got if isinstance(got, list) else [])
+                if isinstance(e, dict) and isinstance(e.get("seq"), int)]
 
     def snapshot(self, song, secs, tabs_by_id, ts=0, why="auto"):
         """Save the whole song as a revision. Returns the seq, or 0 if nothing changed."""

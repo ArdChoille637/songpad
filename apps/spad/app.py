@@ -463,6 +463,9 @@ class App:
         self.icache = {}
         self.start_anim("intro")
         self.dirty = True
+        if self.store.rescued:
+            self.store.rescued = False
+            self.flash("Damaged file: used the last save")
 
     def close_song(self):
         self.flush(True, "closed song")
@@ -507,11 +510,16 @@ class App:
         if not self.song or self.run:  # a song shown from a set is read-only
             return
         try:
+            ok = True  # (a write that fails says so with False, not with an error)
             if self.sec is not None and self.sec["id"] in self.secs:
-                self.store.save_section(self.song["id"], self.sec)
+                ok = self.store.save_section(self.song["id"], self.sec)
             if self.tab is not None:
-                self.store.save_tab(self.song["id"], self.tab)
-            self.store.save_song_quiet(self.song)
+                ok = self.store.save_tab(self.song["id"], self.tab) and ok
+            if not (self.store.save_song_quiet(self.song) and ok):
+                self.edited = True  # still to be saved: autosave tries again shortly
+                self.edit_at = self.now()
+                self.flash("NOT SAVED - check the SD card")
+                return
             if snap:
                 tbs = self.store.load_tabs(self.song)
                 if self.tab is not None:

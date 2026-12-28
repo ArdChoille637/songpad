@@ -22,6 +22,7 @@ for the reader and the file layout):
   syns    word -> n/v/a/r: synonyms per word class, ~: related words, !: opposites
 """
 import gzip
+import hashlib
 import math
 import os
 import re
@@ -44,6 +45,15 @@ SOURCES = {
                     "glove-wiki-gigaword-100/glove-wiki-gigaword-100.gz",
     "wordnet.xml.gz": "https://github.com/globalwordnet/english-wordnet/releases/download/"
                       "2025-edition/english-wordnet-2025.xml.gz",
+}
+# What the banks were built from. A download that differs is refused: three of the links
+# follow a branch, so what is behind them can change.
+SHA256 = {
+    "cmudict.dict": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
+    "moby.txt": "63fcdcec2efe34414825945c7837f4381c7df7344ae34fdf1e8368eda19d59f3",
+    "freq.txt": "7fea67ab954e2c01df6c608c9826e594cf36f8823b3243554f88245fb75dc506",
+    "glove.txt.gz": "4934d4708bf3d65f28fc984dbbfa18af9cbd2505d166a7258a1a957808559b43",
+    "wordnet.xml.gz": "9ca6d1dcb75f822fdd66617f7d9da48142ace38dd544d6ad5e2feca1674ad3fe",
 }
 CHUNK = 3000        # bytes of records behind one index entry: what one lookup reads
 INDEX = 32          # index lines behind one line of the top index
@@ -108,6 +118,13 @@ def fetch():
             print("downloading", name)
             urllib.request.urlretrieve(url, path + ".part")
             os.replace(path + ".part", path)
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for part in iter(lambda: f.read(1 << 20), b""):
+                h.update(part)
+        if h.hexdigest() != SHA256[name]:
+            sys.exit("%s is not the file the banks were made from. Look at what changed in %s,\n"
+                     "then update SHA256 here, or delete it from %s." % (name, url, CACHE))
 
 
 def source(name):
