@@ -115,6 +115,7 @@ class App:
         self.rview = "r"     # "r" rhymes, "t" thesaurus
         self.rword = ""
         self.wv = None       # the Track screen's state (scr_wave.py), None = not open
+        self.held = False    # Picoware's low power mode is being kept off (see awake)
         self.start_anim("intro")
 
     # ---------------------------------------------------------- drawing
@@ -351,12 +352,15 @@ class App:
         mod = sys.modules[name]
         self.mods.append((self.mode, mod))
         while len(self.mods) > 2:
-            old = self.mods.pop(0)[0]
-            sys.modules.pop("spad.scr_" + old, None)
-            try:
-                delattr(sys.modules["spad"], "scr_" + old)
-            except Exception:
-                pass
+            old = self.mods.pop(0)
+            # (WITH: the other files that a large screen is made of)
+            for m in ("scr_" + old[0],) + getattr(old[1], "WITH", ()):
+                sys.modules.pop("spad." + m, None)
+                try:
+                    delattr(sys.modules["spad"], m)
+                except Exception:
+                    pass
+            old = None
         gc.collect()
         return mod
 
@@ -538,9 +542,28 @@ class App:
         if self.since(self.edit_at) >= self.AUTOSAVE_MS:
             self.flush(self.since(self.last_snap) >= self.CHECKPOINT_MS, "autosave")
 
+    def awake(self, b):
+        """Picoware goes into a low power mode after 30 seconds without a key: the screen
+        dims and the processor slows down, and with it a sound that is playing. So it is
+        kept off while something runs by itself (a track, a play-along, the metronome,
+        listening to a file, copying it, a study), until the next key after that."""
+        w = self.wv
+        busy = (self.clk is not None or self.study is not None
+                or (w is not None and (w["m"] in ("scan", "copy") or w["t0"] is not None)))
+        if busy != self.held and (busy or b != -1):
+            self.power(not busy)
+
+    def power(self, allowed):
+        self.held = not allowed
+        try:
+            self.vm.low_power_mode_allowed = allowed
+        except Exception:
+            pass  # (a Picoware from before it had this mode)
+
     def tick(self):
         b = self.vm.button
         self.fresh = False
+        self.awake(b)
         # (writing to the card takes long: not while a timed run is on)
         if self.song and self.clk is None and self.mode in ("lines", "tab", "blades"):
             self.autosave_tick()

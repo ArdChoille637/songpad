@@ -58,7 +58,7 @@ class Static(unittest.TestCase):
         have |= written
         reads = {"app.py": read}
         for f in FILES:
-            if os.path.basename(f).startswith("scr_"):
+            if os.path.basename(f).startswith("scr_") or os.path.basename(f) == "wave_view.py":
                 r, w = attrs(ast.parse(text_of(f)), "a")
                 have |= w
                 reads[os.path.basename(f)] = r

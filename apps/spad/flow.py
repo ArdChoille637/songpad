@@ -1,5 +1,5 @@
 # Lays lyrics over a beat grid: when each line starts and on which 16th each syllable falls.
-# Pure code, tested on a computer. (wave.py finds the grid, scr_wave.py shows all of it.)
+# Pure code, tested on a computer. (hear.py finds the grid, scr_wave.py shows all of it.)
 from spad import sylls
 
 # Words that are seldom stressed.

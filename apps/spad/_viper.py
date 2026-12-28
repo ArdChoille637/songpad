@@ -1,5 +1,5 @@
-# Lets wave.py's machine-code loops run as ordinary Python where there is no viper
-# (a computer's Python, for the tests). Never imported on the PicoCalc.
+# Lets the machine-code loops (hear.py, tempo.py, loud.py) run as ordinary Python where
+# there is no viper (a computer's Python, for the tests). Never imported on the PicoCalc.
 def viper(f):
     return f
 

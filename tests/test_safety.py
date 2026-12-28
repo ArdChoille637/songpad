@@ -96,6 +96,23 @@ class Safety(unittest.TestCase):
         st.save_song(song)
         self.assertEqual(self.again().load_song(song["id"])["wav"], song["wav"])
 
+    def test_doctored_bars_and_a_doctored_louder_copy_are_dropped(self):
+        st, song = self.st, self.song
+        p = "/music/a.wav"
+        for bad in ({"x": "3/4"}, {"x": [[0, 3]]}, {"x": [[0, 3, 0.0]]}, {"x": [[0, 0, 0]]},
+                    {"x": [[0, 13, 0]]}, {"x": [[0, 4, 4]]}, {"x": [[-1, 4, 0]]},
+                    {"x": [[10 ** 9, 4, 0]]}, {"x": [[0, 4, 0]] * 33}, {"x": [(0, 4, 0), None]},
+                    {"k": "1"}, {"o": True}, {"l": 7}, {"l": "/music/b.wav"},
+                    {"l": "/picoware/apps/sp12ab34.wav"}, {"l": "/music/../sp12ab34.wav"},
+                    {"l": "/music/sp12ab3.wav"}, {"l": "/music/sp12ab34.py"}):
+            song["wav"] = dict(bad, p=p)
+            st.save_song(song)
+            self.assertNotIn("wav", self.again().load_song(song["id"]), bad)
+        song["wav"] = {"p": p, "x": [[0, 3, 0], [54, 4, 2]], "k": 1, "o": 1, "h": -1,
+                       "l": "/music/sp12ab34.wav"}
+        st.save_song(song)
+        self.assertEqual(self.again().load_song(song["id"])["wav"], song["wav"])
+
     def test_a_section_file_cannot_pass_itself_off_as_another(self):
         self.sec["id"] = "../../apps/other"
         self.c.write(self.st._item(self.song["id"], "sections", self.song["order"][0]), json.dumps(self.sec))

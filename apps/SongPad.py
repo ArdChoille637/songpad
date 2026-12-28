@@ -29,6 +29,8 @@ def stop(view_manager) -> None:
     try:
         if _app is not None:
             _app.hush()
+            if _app.held:
+                _app.power(True)
             _app.flush(True, "closed app")
     except Exception:
         pass

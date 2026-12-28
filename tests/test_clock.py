@@ -57,6 +57,8 @@ class VM:
 class Shell:
     """Just enough of the app to run a timed screen: the timing code is App's own."""
     tick = App.tick
+    awake = App.awake
+    power = App.power
     show = App.show
     spare = App.spare
     tidy = App.tidy
@@ -80,6 +82,7 @@ class Shell:
         self.tidied, self.dwait, self.fresh, self.cfg_late, self.tm = -1, None, False, False, None
         self.dirty, self.msg, self.pop, self.anim, self.song, self.run = False, "", None, None, None, None
         self.sound_ok = True
+        self.held, self.wv, self.study = False, None, None
         # metronome
         self.bpm, self.beat, self.dots, self.running = 120, 0, True, False
         self.taps, self.sig, self.sub, self.ramp = [], "4/4", 1, 0
@@ -367,6 +370,33 @@ class Metronome(Base):
         a.press(SPACE)
         self.assertFalse(a.running)
         self.assertFalse(a.cfg_late)
+
+    def test_low_power_mode_is_kept_off_while_it_runs_and_until_the_next_key(self):
+        """Picoware dims the screen and slows the processor (and so a playing sound)
+        after 30 s without a key. Not while something runs by itself."""
+        a, first = self.start(bpm=120)
+        a.loop(200)
+        self.assertIs(a.vm.low_power_mode_allowed, False)
+        a.press(SPACE)  # stops it: the 30 s have to count from a key after that
+        self.assertFalse(a.running)
+        a.loop(200)
+        self.assertIs(a.vm.low_power_mode_allowed, False)
+        a.press(M)
+        self.assertIs(a.vm.low_power_mode_allowed, True)
+        a.loop(200)
+        self.assertIs(a.vm.low_power_mode_allowed, True)
+
+    def test_a_picoware_without_low_power_mode_is_fine(self):
+        class Old(VM):
+            def __setattr__(self, name, value):
+                if name not in ("button", "input_manager"):
+                    raise AttributeError(name)
+                object.__setattr__(self, name, value)
+        a = Shell(scr_metro, "metro")
+        a.vm = Old()
+        a.press(SPACE)
+        a.loop(200)
+        self.assertTrue(a.running and a.held)
 
     def test_the_ramp_speeds_up_on_the_beat(self):
         a, first = self.start(bpm=120, ramp=10)

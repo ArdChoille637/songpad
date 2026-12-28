@@ -275,15 +275,28 @@ class Store:
             return False
         if not (isinstance(m, list) and len(m) < 2000):
             return False
-        for v in [w.get(k, 0) for k in "qhsnbr"] + m:
+        for v in [w.get(k, 0) for k in "qhsnbrko"] + m:
             if type(v) is not int:
+                return False
+        lc = w.get("l")  # its louder copy: a file that loud.py made, beside it
+        if lc is not None:
+            from spad import loud
+            if not (isinstance(lc, str) and lc[:lc.rfind("/") + 1] == p[:p.rfind("/") + 1]
+                    and loud.is_copy(lc[lc.rfind("/") + 1:])):
+                return False
+        x = w.get("x", [])  # the bars, when set by hand: [[beat, beats per bar, the "1"]]
+        if not (isinstance(x, list) and len(x) <= 32):
+            return False
+        for e in x:
+            if not (isinstance(e, list) and len(e) == 3 and all(type(v) is int for v in e)
+                    and 0 <= e[0] < 100000 and 2 <= e[1] <= 12 and 0 <= e[2] < e[1]):
                 return False
         return True
 
     def save_muse(self, sid, got):
         return self.write_json(self._sd(sid) + "/muse.json", got)
 
-    # What wave.py heard in the song's WAV file: a line of JSON, then the waveform, one
+    # What hear.py heard in the song's WAV file: a line of JSON, then the waveform, one
     # byte per column. One file, because the song's folder has room for just one more.
     def load_track(self, sid):
         """(result, waveform) or None."""
@@ -325,6 +338,10 @@ class Store:
         d = self._sd(sid)
         for sub in ("sections", "tabs", "history"):
             self._wipe(d + "/" + sub)
+        song = self.read_json(d + "/song.json")
+        w = song.get("wav") if isinstance(song, dict) else None
+        if self._wav_ok(w) and w.get("l"):  # the louder copy of its track
+            self._drop(w["l"])
         self._drop(d + "/song.json")
         self._drop(d + "/muse.json")
         self._drop(d + "/track.bin")

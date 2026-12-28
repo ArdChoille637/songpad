@@ -1,6 +1,7 @@
 # Track: a WAV file from the card with its waveform, its beats and the lyrics on them.
-# wave.py listens to the file once; after that it opens at once. While it plays, the
-# waveform and the words scroll along.
+# hear.py listens to the file once; after that it opens at once. While it plays, a line
+# runs over the waveform and the words follow, syllable by syllable. A quiet file gets
+# a louder copy to play (loud.py).
 #
 # Picoware plays a WAV on its second core and cannot say how far it is, so the time is
 # counted here from the moment it starts. It always starts at the top, for the same reason.
@@ -8,18 +9,17 @@ from picoware.system.buttons import (
     BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT, BUTTON_BACK, BUTTON_SPACE,
     BUTTON_T, BUTTON_B, BUTTON_M, BUTTON_O,
 )
-from spad import blades as bl
-from spad import flow, wave
-from spad.ui import V, FG, YELLOW, SELECT, F_HINT
+from spad import flow, loud, wave
+from spad import wave_view as view
+from spad.ui import SELECT
 
-PX = 80         # pixels per second of the waveform
-HEAD = 80       # x of the "now" line
-BAR_W = 2       # width of one waveform column
+WITH = ("wave_view",)  # what is on the screen is a file of its own: unloaded with this one
 SLICE = 80      # ms of listening per tick, so Back always answers quickly
 
 
 def enter(a):
-    a.wv = w = {"m": "view", "at": 0.0, "t0": None, "r": None, "tap": None, "chg": False}
+    a.wv = w = {"m": "view", "at": 0.0, "t0": None, "r": None, "tap": None, "chg": False,
+                "end": None, "on": None}
     cfg = a.song.get("wav")
     if cfg:
         got = a.store.load_track(a.song["id"])
@@ -38,12 +38,24 @@ def enter(a):
 def plan(a):
     """The grid and the lyrics on it, after anything about them has changed."""
     w, c = a.wv, a.song["wav"]
-    w["g"] = g = wave.Grid(w["r"], c.get("h", 0), c.get("s", 0), c.get("n", 0))
+    w["g"] = g = wave.Grid(w["r"], c.get("h", 0), c.get("x"), c.get("n", 0))
     w["p"] = flow.Plan(g, flow.lines(a.song["order"], a.secs), c)
+    # A page of the waveform is a few whole bars, some 5 to 12 seconds.
+    ms = w["r"]["ms"]
+    bar = ms / max(1.0, g.bar(ms) - g.bar(0))
+    w["n"] = 8 if bar < 1250 else 4 if bar < 3000 else 2 if bar < 6000 else 1
+    one = g.bar_at(0)
+    w["lead"] = 0 < one <= g.bar_at(1) - one  # a short lead-in goes on the first page
+    w["pg"] = w["scr"] = None
 
 
 def change(a, **kw):
-    a.song["wav"].update(kw)
+    c = a.song["wav"]
+    for k in kw:
+        if kw[k] is None:
+            c.pop(k, None)
+        else:
+            c[k] = kw[k]
     a.wv["chg"] = True
     plan(a)
 
@@ -59,7 +71,7 @@ def browse(a, path):
                 continue
             if e["is_directory"]:
                 dirs.append(n + "/")
-            elif n.lower().endswith(".wav"):
+            elif n.lower().endswith(".wav") and not loud.is_copy(n):
                 wavs.append("%s\t%.1f MB" % (n, e["size"] / 1048576))
     except Exception as e:
         print("[SongPad] folder:", type(e).__name__, e)
@@ -89,9 +101,14 @@ def picked(a, name):
 def choose(a, path, quick):
     old = a.song.get("wav") or {}
     if old.get("p") != path:
+        if old.get("l"):  # the louder copy of the file it was
+            try:
+                a.vm.storage.remove(old["l"])
+            except Exception:
+                pass
         old = {"p": path, "r": 1}
     old["q"] = quick
-    for k in ("h", "s", "n"):  # corrections made to what was heard before
+    for k in ("h", "s", "n", "x", "l"):  # corrections made to what was heard before
         old.pop(k, None)
     a.song["wav"] = old
     a.wv["chg"] = True
@@ -104,18 +121,25 @@ def listen(a, path, quick, most=0):
     w = a.wv
     w["r"] = w["pk"] = w["g"] = w["p"] = None
     gc.collect()
-    # How finely it listens depends on the memory there is: up to 9 bytes for each
-    # step, and working out the beats and the rest of the app want some too.
-    most = most or max(4000, min(wave.MAX_HOPS, (gc.mem_free() - 70000) // 10))
     st = a.vm.storage
     try:
-        info = wave.parse(lambda at, n: st.read(path, "rb", at, n), st.size(path))
+        from spad import hear  # (large: here only while it listens, see drop_file)
+        gc.collect()
+        # How finely it listens depends on the memory there is: up to 9 bytes for each
+        # step, and working out the beats and the rest of the app want some too.
+        most = most or max(4000, min(hear.MAX_HOPS, (gc.mem_free() - 70000) // 10))
+        def read(at, n):
+            return st.read(path, "rb", at, n)
+        size = st.size(path)
+        info = wave.parse(read, size)
+        # where the file itself says that its tempo or time signature changes
+        cuts = () if a.song["wav"].get("k") else wave.marks(read, size, info[0])
         f = st.file_open(path)
         while True:
             try:
-                w["l"] = wave.Listener(lambda buf: st.file_readinto(f, buf),
+                w["l"] = hear.Listener(lambda buf: st.file_readinto(f, buf),
                                        lambda at: st.file_seek(f, at), info,
-                                       int(a.sig.split("/")[0]), quick, most)
+                                       int(a.sig.split("/")[0]), quick, most, cuts)
                 break
             except MemoryError:
                 most //= 2  # coarser, but it fits
@@ -141,11 +165,20 @@ def fail(a, text):
 
 
 def drop_file(a):
+    """Listening is over, or given up: the file is closed and the code that listens
+    leaves the memory."""
+    import sys
     w = a.wv
     f, w["f"], w["l"] = w.get("f"), None, None
     if f:
         try:
             a.vm.storage.file_close(f)
+        except Exception:
+            pass
+    for m in ("hear", "tempo", "bars"):
+        sys.modules.pop("spad." + m, None)
+        try:
+            delattr(sys.modules["spad"], m)
         except Exception:
             pass
 
@@ -177,6 +210,9 @@ def scan_tick(a):
             a.flash("Could not save what was heard")
         elif not w["r"]["ev"]:
             a.flash("Loose timing: check the beats by ear")
+        elif w["r"].get("bar"):
+            a.flash("Heard in %d s: %d parts (file's marks)"
+                    % (a.since(w["since"]) // 1000, len(w["r"]["bar"])))
         else:
             a.flash("Heard in %d s: %.1f bpm" % (a.since(w["since"]) // 1000, w["r"]["bpm"]))
         w["m"], w["at"] = "view", 0.0
@@ -184,19 +220,126 @@ def scan_tick(a):
         a.save_song()  # which file it is, so that the track is there next time
         w["chg"] = False
         a.dirty = True
+        louder(a)
     elif ln.pct >= w["pct"] + 4:
         a.dirty = True
+
+
+# ---------------------------------------------------------------- the louder copy
+def louder(a, asked=False):
+    """Start making the louder copy of a quiet track (loud.py), unless it is there."""
+    w, c = a.wv, a.song["wav"]
+    g = loud.gain(w["r"].get("top", 32767))
+    if not g or (c.get("o") and not asked):  # loud enough, or told to leave it be
+        return
+    st = a.vm.storage
+    f = f2 = dst = None
+    try:
+        def read(at, n):
+            return st.read(c["p"], "rb", at, n)
+        size = st.size(c["p"])
+        info = wave.parse(read, size)
+        mono = bool(c.get("q")) and info[1] == 2  # quick: half the writing
+        dst = loud.name(c["p"], size)
+        want = loud.size(info, mono)
+        if st.exists(dst):
+            if st.size(dst) == want:  # made before, maybe for another song
+                change(a, l=dst, o=None)
+                return
+            st.remove(dst)
+        try:
+            room = st.free_space()
+        except Exception:
+            room = 0  # (cannot tell: the writing will)
+        if room and room < want + 1048576:
+            dst = None
+            a.flash("No room on the card for a louder copy")
+            return
+        f = st.file_open(c["p"])
+        f2 = st.file_open(dst)
+        w["c"] = loud.Copier(lambda buf: st.file_readinto(f, buf), lambda at: st.file_seek(f, at),
+                             lambda b: st.file_write(f2, b, "b"), info, g, mono)
+        w["f"], w["f2"], w["cp"], w["gain"] = f, f2, dst, g
+        w["m"], w["pct"], w["since"] = "copy", -1, a.now()
+        a.dirty = True
+    except Exception as e:
+        print("[SongPad] louder copy:", type(e).__name__, e)
+        w["f"], w["f2"], w["cp"] = f, f2, dst
+        end_copy(a, False)
+        a.flash("Could not make the louder copy")
+
+
+def end_copy(a, whole):
+    """Close the files. A copy that is not whole is taken off the card again."""
+    w, st = a.wv, a.vm.storage
+    for k in ("f", "f2"):
+        f, w[k] = w.get(k), None
+        if f:
+            try:
+                st.file_close(f)
+            except Exception:
+                pass
+    dst, w["cp"], w["c"] = w.get("cp"), None, None
+    if whole:
+        change(a, l=dst, o=None)
+        a.save_song()
+        w["chg"] = False
+    elif dst:
+        try:
+            st.remove(dst)
+        except Exception:
+            pass
+    w["m"] = "view"
+    a.dirty = True
+
+
+def copy_tick(a):
+    w = a.wv
+    if w["pct"] < 0:  # first put the empty bar on the screen
+        return
+    t0 = a.now()
+    c = w["c"]
+    try:
+        done = c.step()
+        while not done and a.since(t0) < SLICE:
+            done = c.step()
+    except Exception as e:
+        print("[SongPad] louder copy:", type(e).__name__, e)
+        end_copy(a, False)
+        a.flash("Could not write the louder copy")
+        return
+    if done:
+        end_copy(a, True)
+        a.flash("Louder copy made in %d s (+%d dB)"
+                % (a.since(w["since"]) // 1000, int(loud.db(w["gain"]) + 0.5)))
+    elif c.pct >= w["pct"] + 2:
+        a.dirty = True
+
+
+def no_copy(a):
+    """Play the file itself again; the copy goes off the card."""
+    c = a.song["wav"]
+    try:
+        a.vm.storage.remove(c["l"])
+    except Exception:
+        pass
+    change(a, l=None, o=1)
 
 
 # ---------------------------------------------------------------- playing
 def play(a, tap=False):
     from time import ticks_add
-    w = a.wv
+    w, c = a.wv, a.song["wav"]
     w["at"] = 0.0
+    w["scr"] = None
     draw(a)
     a.hush()
+    path = c.get("l")
+    if path and not a.vm.storage.exists(path):  # the copy is gone: the file itself
+        change(a, l=None)
+        path = None
     try:
-        ok = a.vm.audio.play_wav(a.song["wav"]["p"])
+        ok = a.vm.audio.play_wav(path or c["p"])
     except Exception as e:
         print("[SongPad] track sound:", type(e).__name__, e)
         ok = False
@@ -204,11 +347,12 @@ def play(a, tap=False):
         a.flash("Picoware cannot play this file")
         return
     w["t0"] = a.now()
+    w["end"] = w["on"] = None
     a.vo = [ticks_add(w["t0"], w["r"]["ms"] + 1000)]  # so that hush() knows it is playing
     w["tap"] = [] if tap else None
 
 
-def halt(a):
+def halt(a, over=False):
     w = a.wv
     if w["t0"] is not None:
         w["at"] = min(float(a.since(w["t0"])), float(w["r"]["ms"]))
@@ -218,16 +362,45 @@ def halt(a):
         if w["tap"]:
             change(a, m=w["tap"])
             a.flash("%d line%s timed" % (len(w["tap"]), "" if len(w["tap"]) == 1 else "s"))
+        elif over and (w["end"] or 0) > 150:
+            # (when the card cannot keep up, the sound stops and goes on later)
+            a.flash("The sound fell %d ms behind the picture" % w["end"])
         w["tap"] = None
+
+
+def ended(a, t):
+    """Picoware cannot say how far the sound is, only that it is over. So that is
+    where SongPad finds out whether sound and picture stayed together."""
+    w = a.wv
+    try:
+        on = a.vm.audio.is_playing
+    except Exception:
+        w["end"] = 0  # (this Picoware cannot say)
+        return
+    if on:
+        w["on"] = True
+    elif w["on"]:
+        # (it says so when the last of the file is read, 40 ms before that is heard)
+        w["end"] = t - w["r"]["ms"] + 40
 
 
 def tick(a):
     w = a.wv
     if w["m"] == "scan":
         scan_tick(a)
+    elif w["m"] == "copy":
+        copy_tick(a)
     elif w["t0"] is not None:
-        if a.since(w["t0"]) > w["r"]["ms"] + 200:
-            halt(a)
+        t = a.since(w["t0"])
+        if w["end"] is None:
+            ended(a, t)
+        # Over a moment after its time is up; or, while the sound is known to be
+        # still going (it fell behind), when that ends.
+        if t > w["r"]["ms"] + 200 and (w["end"] is not None or not w["on"]
+                                        or t > w["r"]["ms"] + 3000):
+            halt(a, True)
+        else:
+            w["soft"] = True  # nothing but time has changed: redraw what moved
         a.dirty = True
 
 
@@ -242,195 +415,102 @@ def tapped(a):
         w["p"].kept = {}
 
 
-# ---------------------------------------------------------------- drawing
 def draw(a):
-    w = a.wv
-    if w["m"] == "pick":
-        a.begin("Pick a WAV", "Enter open  Back cancel", w["dir"][-24:])
-        a.list_view(w["list"], big=False)
-        if not [x for x in w["list"] if x[-1] != "/"]:
-            y = a.body_top + (len(w["list"]) + 1) * (a.lh + 4)
-            if y < a.bottom() - 2 * a.lh:
-                a.t(V(12, y), "No WAV files in this folder.", bl.MUTED)
-        a.end()
-        return
-    if w["m"] == "scan":
-        p = w["pct"] = w["l"].pct
-        a.begin("Listening", "Back stop")
-        y, wd = a.H // 2 - 14, a.W - 40
-        a.d.fill_rectangle(V(20, y), V(wd, 16), bl.shade(a.accent(), 40))
-        a.d.fill_rectangle(V(20, y), V(max(2, wd * p // 100), 16), a.accent())
-        t = "%d%%" % p
-        a.t(V((a.W - len(t) * a.cw) // 2, y + 24), t, FG)
-        a.end()
-        return
-    on = w["t0"] is not None
-    g, p, r = w["g"], w["p"], w["r"]
-    # drawn for the moment it will be seen, which is one redraw from now
-    now = float(a.since(w["t0"]) + a.dt) if on else w["at"]
-    if on and w["tap"] is not None:
-        hint = "T start of the next line  Space done"
-    elif on:
-        hint = "Space stop  M move beat 1  Back"
-    else:
-        hint = "Space play  T tap  L/R bar  B lyrics here  O more"
-    a.begin(a.song["title"], hint, "%.1f bpm" % g.bpm())
-    y = strip(a, now, a.body_top + 2)
-    beats(a, now, y)
-    words(a, now, y + 26, on)
-    a.end()
-
-
-def strip(a, now, y, h=84):
-    """The waveform around `now`, with the bars (and the beats, if they were found)."""
-    d, col = a.d, a.accent()
-    w = a.wv
-    g, r, pk = w["g"], w["r"], w["pk"]
-    d.fill_rectangle(V(0, y), V(a.W, h), bl.PANEL)
-    left = now - HEAD * 1000 / PX
-    right = left + a.W * 1000 / PX
-    mid = y + h // 2
-    # beat lines behind the wave
-    b = int(g.beat(max(0, left)))
-    while True:
-        t = g.at(b)
-        if t > right:
-            break
-        x = int((t - left) * PX / 1000)
-        one = (b - g.d) % g.nb == 0
-        if x >= 0 and (one or not r["q"]):
-            d.fill_rectangle(V(x, y), V(1, h), YELLOW if one else bl.shade(col, 75))
-            if one and x < a.W - 20:
-                a.t(V(x + 3, y + 1), "%d" % ((b - g.d) // g.nb + 1), YELLOW, F_HINT)
-        b += 1
-    n, ms = len(pk), r["col"]
-    k = BAR_W * 1000 / PX / ms  # waveform columns per bar on the screen
-    # each bar always covers the same stretch of the track, or the wave would flicker
-    i = int(left / ms / k)
-    x = int((i * k * ms - left) * PX / 1000)
-    dim, lit = bl.shade(col, 150), bl.shade(col, 85)
-    while x < a.W:
-        c = int(i * k)
-        if c >= n:
-            break
-        if i >= 0 and x >= 0:
-            v = max(pk[c:int(c + k) + 1]) * (h // 2 - 9) // 256
-            d.fill_rectangle(V(x, mid - v), V(BAR_W, 2 * v + 1), lit if x < HEAD else dim)
-        x += BAR_W
-        i += 1
-    d.fill_rectangle(V(HEAD, y), V(2, h), FG)
-    return y + h + 6
-
-
-def beats(a, now, y):
-    """One block per beat of the bar, the current one lit, and the time."""
-    w = a.wv
-    g = w["g"]
-    col = a.accent()
-    b = int(g.beat(now) - g.d + 1000 * g.nb)  # (never negative)
-    n = g.nb
-    for i in range(n):
-        lit = i == b % n and now >= g.at(0) and (i == 0 or not w["r"]["q"])
-        a.d.fill_rectangle(V(8 + i * 26, y), V(22, 12),
-                           (FG if i == 0 else bl.shade(col, 165)) if lit else bl.shade(col, 55))
-    s = int(max(0, now) / 1000)
-    e = w["r"]["ms"] // 1000
-    t = "%d:%02d / %d:%02d" % (s // 60, s % 60, e // 60, e % 60)
-    a.t(V(a.W - 8 - len(t) * a.cw, y), t, bl.MUTED)
-
-
-def words(a, now, y, on):
-    w = a.wv
-    p, col = w["p"], a.accent()
-    if not p.rows:
-        a.t(V(8, y), "No lyrics in this song yet.", bl.MUTED)
-        return
-    if on and w["tap"] is not None:  # tapping: the line that waits for its tap
-        i = min(len(w["tap"]), len(p.rows) - 1)
-        head = "Tap T as this line starts"
-    else:
-        i = p.at(now)
-        head, k = "", i
-        while not head and k >= 0:  # the section this line is in
-            head = p.rows[k][0]
-            k -= 1
-        if i < 0:
-            head = "Lyrics start at bar %d" % (int(w["g"].bar(p.start(0)) + 1000.5) - 999)
-        elif p.crowded(i):
-            head += "  crowded: %.0f syllables a second" % p.crowded(i)
-    a.t(V(8, y), bl.fit(head, a.cols - 2), bl.shade(col, 175))
-    y += a.lh + 3
-    cols = a.cols - 2
-    if i >= 0:
-        text = p.rows[i][1]
-        cs = p.sylls(i)
-        cur = -1
-        if w["tap"] is None or not on:
-            for k, c in enumerate(cs):
-                if c[2] <= now + 10:
-                    cur = k
-        for r in range(0, len(text), cols):
-            part = text[r:r + cols]
-            if cur >= 0:
-                s, e = max(cs[cur][0], r), min(cs[cur][1], r + cols)
-                sung = max(0, min(len(part), s - r))
-                if s < e:
-                    a.d.fill_rectangle(V(7 + (s - r) * a.cw, y - 2), V((e - s) * a.cw + 1, a.ch + 4), col)
-                    a.t(V(8 + (s - r) * a.cw, y), text[s:e], FG)
-                    if r + cols > e:
-                        a.t(V(8 + (e - r) * a.cw, y), text[e:r + cols], bl.MUTED)
-                elif cs[cur][0] >= r + cols:
-                    sung = len(part)
-                else:
-                    a.t(V(8, y), part, bl.MUTED)
-                if sung:
-                    a.t(V(8, y), part[:sung], FG)
-            else:
-                a.t(V(8, y), part, FG if w["tap"] is not None else bl.MUTED)
-            y += a.lh + 4
-    y += 4
-    for k in range(i + 1, len(p.rows)):
-        name, text = p.rows[k]
-        if name:
-            if y + 2 * a.lh > a.bottom() - (a.lh + 6 if a.msg else 0):
-                break
-            a.t(V(8, y), name, bl.shade(col, 110), F_HINT)
-            y += 12
-        if y + a.lh > a.bottom() - (a.lh + 6 if a.msg else 0):
-            break
-        a.t(V(8, y), bl.fit(text, cols), bl.shade(col, 100))
-        y += a.lh + 1
+    view.draw(a)
 
 
 # ---------------------------------------------------------------- keys
+def here(a):
+    """The bar the "now" line is on, the beat it starts on, and the part that is in."""
+    g = a.wv["g"]
+    bar = int(g.bar(a.wv["at"]) + 1000.5) - 1000
+    beat = g.bar_beat(bar)
+    return bar, beat, g.part(beat)
+
+
+def bars(a):
+    """How the bars go from here on: a track can change its time signature."""
+    g = a.wv["g"]
+    t = g.table()
+    bar, beat, k = here(a)
+
+    def beats(n):
+        e = t[k]
+        e[1] = n
+        if k == 0 and len(t) > 1:  # counted back from the next part, which starts on a "1"
+            e[2] = (t[1][0] + t[1][2]) % n
+        else:
+            e[2] %= n
+        change(a, x=t)
+
+    def split():
+        if beat <= t[k][0] + t[k][2]:
+            a.flash("A part starts on this bar already")
+            return
+        t.insert(k + 1, [beat, t[k][1], 0])
+        change(a, x=t)
+        a.flash("Now set the beats in a bar from here")
+
+    def join():
+        del t[k]
+        change(a, x=t)
+    items = [("%d beats in a bar here: change" % t[k][1], lambda: a.popup(
+                 "Beats in a bar", [("%d" % n, lambda n=n: beats(n)) for n in (2, 3, 4, 5, 6, 7)])),
+             ("A new part starts at bar %d" % (bar + 1), split)]
+    if k:
+        items.append(("Join this part with the one before", join))
+    if a.song["wav"].get("x"):
+        items.append(("Bars as SongPad heard them", lambda: change(a, x=None)))
+    a.popup("Bars from bar %d" % (g.where(t[k][0] + t[k][2])[0] + 1), items)
+
+
 def options(a):
     c = a.song["wav"]
     g = a.wv["g"]
     n = c.get("r", 1)
     h = c.get("h", 0)
+    bpm = g.bpm(a.wv["at"])
 
     def tempo(d):
-        change(a, h=max(-1, min(1, h + d)), s=0)
+        x = c.get("x")
+        if x:  # the bars set by hand, for the new beats
+            x = wave.rescale(x, d, g.off if min(h, h + d) < 0 else 0)
+        change(a, h=h + d, x=x)
 
     def song_tempo():
-        a.song["tempo"] = a.bpm = max(30, min(260, int(g.bpm() + 0.5)))
+        a.song["tempo"] = a.bpm = max(30, min(260, int(bpm + 0.5)))
         a.wv["chg"] = True
         a.flash("Song tempo is now %d" % a.bpm)
+
+    def again(quick, marks=None):
+        if marks is not None:
+            c["k"] = 0 if marks else 1
+        choose(a, c["p"], quick)
     items = [("%d bar%s per line: change" % (n, "" if n == 1 else "s"),
-              lambda: change(a, r={1: 2, 2: 4}.get(n, 1)))]
+              lambda: change(a, r={1: 2, 2: 4}.get(n, 1))),
+             ("Bars and time signature here", lambda: bars(a))]
     if h < 1:
-        items.append(("Double tempo (%.0f)" % (g.bpm() * 2), lambda: tempo(1)))
+        items.append(("Double tempo (%.0f)" % (bpm * 2), lambda: tempo(1)))
     if h > -1:
-        items.append(("Half tempo (%.0f)" % (g.bpm() / 2), lambda: tempo(-1)))
-    items += [("Grid half a beat later", lambda: change(a, n=c.get("n", 0) + int(g.per / 2))),
+        items.append(("Half tempo (%.0f)" % (bpm / 2), lambda: tempo(-1)))
+    items += [("Grid half a beat later", lambda: change(a, n=c.get("n", 0) + int(30000 / bpm))),
               ("Grid 10 ms later", lambda: change(a, n=c.get("n", 0) + 10)),
               ("Grid 10 ms earlier", lambda: change(a, n=c.get("n", 0) - 10)),
               ("Use this tempo for the song", song_tempo)]
     if c.get("m"):
         items.append(("Forget the tapped lines", lambda: change(a, m=[])))
-    items += [("Listen again: accurate", lambda: choose(a, c["p"], 0)),
-              ("Listen again: quick", lambda: choose(a, c["p"], 1)),
-              ("Another file", lambda: browse(a, c["p"][:c["p"].rfind("/")] or "/"))]
+    items += [("Listen again: accurate", lambda: again(0)),
+              ("Listen again: quick", lambda: again(1))]
+    if c.get("k"):
+        items.append(("Listen again: use the file's marks", lambda: again(c.get("q", 0), True)))
+    elif a.wv["r"].get("bar"):
+        items.append(("Listen again: not the file's marks", lambda: again(c.get("q", 0), False)))
+    up = loud.gain(a.wv["r"].get("top", 32767))
+    if c.get("l"):
+        items.append(("Play the file itself, not the copy", lambda: no_copy(a)))
+    elif up:
+        items.append(("Make a louder copy (+%d dB)" % int(loud.db(up) + 0.5), lambda: louder(a, True)))
+    items.append(("Another file", lambda: browse(a, c["p"][:c["p"].rfind("/")] or "/")))
     a.popup("Track", items)
 
 
@@ -456,7 +536,14 @@ def key(a, b):
             a.song.pop("wav", None)
             leave(a)
         return
+    if w["m"] == "copy":
+        if b == BUTTON_BACK:
+            end_copy(a, False)
+            change(a, o=1)
+            a.flash("No louder copy. O makes one later")
+        return
     g, on = w["g"], w["t0"] is not None
+    a.msg = ""  # (the note at the bottom has been read by now)
     if b == BUTTON_BACK:
         if on:
             halt(a)
@@ -469,8 +556,11 @@ def key(a, b):
             halt(a)
         else:
             play(a)
-    elif b == BUTTON_M:  # beat 1 is one beat later
-        change(a, s=(a.song["wav"].get("s", 0) + 1) % g.nb)
+    elif b == BUTTON_M:  # beat 1 is one beat later, in this part of the track
+        t = g.table()
+        e = t[g.part(g.beat(float(a.since(w["t0"])) if on else w["at"]))]
+        e[2] = (e[2] + 1) % e[1]
+        change(a, x=t)
     elif on:
         return
     elif b == BUTTON_T:
