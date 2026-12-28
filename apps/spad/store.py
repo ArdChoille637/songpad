@@ -583,7 +583,7 @@ class Store:
         f = self._idea_file(ym)
         items = self.read_json(f, [])
         items.append({"id": "i" + _rid(2), "ts": ts, "text": text})
-        self.write_json(f, items)
+        return self.write_json(f, items)
 
     def delete_idea(self, idea_id):
         for n in self._ls(self.root + "/ideas"):

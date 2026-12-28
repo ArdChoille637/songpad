@@ -5,8 +5,8 @@
 # says how the pieces are put together. Pure logic: the tests run it against the
 # examples in those standards.
 import hashlib
+from spad.armor import B32, b32e, b32d  # noqa: F401  (base32 lives there)
 
-B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 INFO = b"SongPad pack v1"
 
 
@@ -14,37 +14,6 @@ def rand(n):
     """n bytes nobody can guess (the PicoCalc's chip has a noise source for this)."""
     from os import urandom
     return urandom(n)
-
-
-# ---- base32, without the "=" at the end ---------------------------------------
-def b32e(data):
-    out, acc, n = [], 0, 0
-    for b in data:
-        acc = (acc << 8) | b
-        n += 8
-        while n >= 5:
-            n -= 5
-            out.append(B32[(acc >> n) & 31])
-        acc &= (1 << n) - 1
-    if n:
-        out.append(B32[(acc << (5 - n)) & 31])
-    return "".join(out)
-
-
-def b32d(text):
-    acc = n = 0
-    out = bytearray()
-    for c in text:
-        v = B32.find(c)
-        if v < 0:
-            raise ValueError("not base32")
-        acc = (acc << 5) | v
-        n += 5
-        if n >= 8:
-            n -= 8
-            out.append((acc >> n) & 255)
-            acc &= (1 << n) - 1
-    return bytes(out)
 
 
 # ---- SHA-1, for the six-digit codes only, where the firmware has none ----------

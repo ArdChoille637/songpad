@@ -1,12 +1,14 @@
 # Song packs: a song in one file, to give to a co-writer, and taking such a file in.
-# With a song key the file is encrypted. pack.py has the format, this is the screen:
-# the list, the file picker, the key, and a progress bar while it reads or writes.
+# A backup is a pack of everything; scr_qr.py shows one as QR codes for a phone, and
+# the text of those codes, in a .txt file, is read here like a pack. With a song key
+# a file is encrypted. pack.py has the format, this is the screen: the list, the file
+# picker, the key, and a progress bar while it reads or writes.
 from picoware.system.buttons import BUTTON_UP, BUTTON_DOWN, BUTTON_BACK
 from spad import blades as bl
 from spad import pack, seal
 from spad.ui import V, FG, YELLOW, SELECT, F_BIG, VERSION
 
-WITH = ("pack", "seal", "squeeze")  # unloaded with this screen
+WITH = ("pack", "seal", "squeeze", "take", "armor")  # unloaded with this screen
 SLICE = 60   # ms of work per tick, so Back always answers quickly
 
 
@@ -76,20 +78,34 @@ def ask_out(a):
                                 ("Write it unencrypted", lambda: write(a, False))])
 
 
-def write(a, locked):
+def ask_backup(a):
+    if key_of(a):
+        a.popup("Back up everything", [("Encrypted with the song key", lambda: write(a, True, True)),
+                                       ("Not encrypted", lambda: write(a, False, True))])
+    else:
+        write(a, False, True)
+
+
+def write(a, locked, backup=False):
     p, st, s = a.pk, a.vm.storage, a.song
-    a.flush()
-    name = "".join(c if c.isalpha() or c.isdigit() else "_" for c in s["title"])[:24] or s["id"]
+    if s:
+        a.flush()
+    if backup:
+        name, sids = "backup", [e["id"] for e in a.store.songs()]
+    else:
+        name = "".join(c if c.isalpha() or c.isdigit() else "_" for c in s["title"])[:24] or s["id"]
+        sids = [s["id"]]
     path = "%s/exports/%s.spk" % (a.store.root, name)
-    p["path"], p["r"] = path, None
+    p["path"], p["r"], p["all"], p["t0"] = path, None, backup, a.now()
     try:
         if st.exists(path):
             st.remove(path)
         p["f"] = f = st.file_open(path)
         p["w"] = w = pack.Writer(lambda b: st.file_write(f, b, "b"),
                                  key_of(a) if locked else None)
-        p["job"] = pack.give(a.store, [s["id"]], w, "songs", VERSION)
-        p["m"], p["pct"], p["shown"], p["title"] = "work", -1, 0, "Writing the pack"
+        p["job"] = pack.give(a.store, sids, w, "backup" if backup else "songs", VERSION)
+        p["m"], p["pct"], p["shown"] = "work", -1, 0
+        p["title"] = "Writing the backup" if backup else "Writing the pack"
     except Exception as e:
         p["w"] = p.get("w") or True  # (so that what there is of the file is removed)
         p["job"] = p.get("job") or True
@@ -108,7 +124,7 @@ def browse(a, path):
                 continue
             if e["is_directory"]:
                 dirs.append(n + "/")
-            elif n.lower().endswith(".spk"):
+            elif n.lower().endswith(".spk") or n.lower().endswith(".txt"):
                 files.append("%s\t%.1f KB" % (n, e["size"] / 1024))
     except Exception as e:
         print("[SongPad] folder:", type(e).__name__, e)
@@ -131,27 +147,40 @@ def picked(a, name):
         read(a, d.rstrip("/") + "/" + name.split("\t")[0], key_of(a))
 
 
-def read(a, path, key):
+def read(a, path, key, ps=None):
+    """Open a pack, or (a .txt) the text of a backup's QR codes: first its parts are
+    looked for (ps = those parts, once found), then they are read as a pack."""
     p, st = a.pk, a.vm.storage
-    p["r"], p["step"] = True, 0  # (reading, should it fail)
+    p["r"], p["step"], p["w"], p["ps"] = True, 0, None, ps  # (reading, should it fail)
+    p["path"], p["key"], p["pct"], p["shown"] = path, key, -1, 0
     try:
-        r = pack.Reader(lambda at, n: st.read(path, "rb", at, n), st.size(path), key)
-        if r.enc and not key:
-            need_key(a, path, "This pack needs its song key")
+        if ps is None and path.lower().endswith(".txt"):
+            from spad import armor
+            p["ps"] = ps = armor.Parts(lambda at, n: st.read(path, "rb", at, n), st.size(path))
+            p["job"], p["step"], p["m"], p["title"] = ps.scan(), -1, "work", "Looking for the parts"
+            a.dirty = True
             return
-        p["r"], p["t"], p["job"], p["w"] = r, pack.Taker(a.store), r.check(), None
-        p["m"], p["path"], p["pct"], p["title"] = "work", path, -1, "Opening the pack"
-        p["key"], p["step"], p["shown"] = key, 0, 0
+        if ps:
+            r = pack.Reader(ps.get, ps.out, key)
+        else:
+            r = pack.Reader(lambda at, n: st.read(path, "rb", at, n), st.size(path), key)
+        if r.enc and not key:
+            p["m"] = "home"
+            need_key(a, path, "This pack needs its song key", ps)
+            return
+        from spad import take  # (only now: writing a pack needs none of it)
+        p["r"], p["t"], p["job"] = r, take.Taker(a.store), r.check()
+        p["m"], p["title"] = "work", "Opening the pack"
     except Exception as e:
         failed(a, e)
     a.dirty = True
 
 
-def need_key(a, path, why):
+def need_key(a, path, why, ps=None):
     def typed(t):
         k = seal.key_ok(t)
         if k:
-            read(a, path, k)
+            read(a, path, k, ps)
         else:
             a.flash("Not a whole key: 25 letters and digits")
     a.popup(why, [("Type the pack's key", lambda: a.ask("This pack's key", "", typed, 29)),
@@ -173,21 +202,23 @@ def stop(a):
             a.vm.storage.remove(p["path"])
         except Exception:
             pass
-    p["job"] = p["w"] = p["r"] = p["t"] = None
+    p["job"] = p["w"] = p["r"] = p["t"] = p["ps"] = None
     p["m"] = "home"
     a.dirty = True
 
 
 def failed(a, e):
     p = a.pk
-    path, reading, taking = p.get("path"), bool(p.get("r")), p.get("step")
+    path, reading, taking, ps = p.get("path"), bool(p.get("r")), p.get("step"), p.get("ps")
+    if taking == -1 and isinstance(e, ValueError):  # (parts that are missing or do not fit)
+        e = pack.BadPack(str(e))
     if not isinstance(e, pack.BadPack):  # (a pack that is no good is said on the screen)
         print("[SongPad] pack:", type(e).__name__, e)
     stop(a)
     if not reading and p.get("do") == "out":
         leave(a)
     if reading and isinstance(e, pack.BadPack) and str(e).startswith("Wrong song key"):
-        need_key(a, path, "Not made with your song key")
+        need_key(a, path, "Not made with your song key", ps)
     elif isinstance(e, pack.BadPack):
         a.flash(str(e))
     elif isinstance(e, MemoryError):
@@ -209,9 +240,9 @@ def tick(a):
                 p["pct"] = next(p["job"])
             else:
                 o = next(p["job"])
-                if p["step"]:
+                if p["step"] > 0:
                     p["t"].add(o)
-                p["pct"] = p["r"].pct
+                p["pct"] = p["ps"].pct if p["step"] < 0 else p["r"].pct
     except StopIteration:
         done(a)
         return
@@ -228,12 +259,25 @@ def done(a):
         size, name, locked = p["w"].size, p["path"].split("/")[-1], p["w"].ctr is not None
         p["w"] = None
         stop(a)
+        if p.get("all"):
+            def codes():
+                path = p["path"]
+                leave(a)
+                a.qr = {"path": path}
+                if not a.go("qr"):
+                    a.qr = None
+            a.popup("Backup: %.1f KB, written in %d s" % (size / 1024, a.since(p["t0"]) // 1000),
+                    [("Show it as QR codes", codes), ("Done", None)])
+            return
         if p.pop("then", None) == "key":
             p["m"], p["do"] = "key", "back"
         elif p.get("do") == "out":
             leave(a)
         text = ("Encrypted: " + name) if locked else "Saved %s, %.1f KB" % (name, size / 1024)
         a.flash(text if len(text) < 38 else text[:text.rfind(".spk")])  # (what fits)
+        return
+    if p["step"] < 0:  # the parts are all there: now they are read as a pack
+        read(a, p["path"], p["key"], p["ps"])
         return
     if not p["step"]:  # it is whole and ours: now what is in it
         p["step"], p["job"] = 1, p["r"].lines()
@@ -243,10 +287,16 @@ def done(a):
     except Exception as e:
         failed(a, e)
         return
-    made, key = p["t"].made, p.get("key")
+    t, key = p["t"], p.get("key")
+    made = t.made
     stop(a)
     a.icache = {}
-    if not made:
+    if t.cfg:  # a backup's settings
+        a.cfg.update(t.cfg)
+        a.store.save_settings(a.cfg)
+    if t.kind == "backup":
+        a.flash("Restored: %d songs, %d sets, %d ideas" % (len(made), t.sets, t.ideas))
+    elif not made:
         a.flash("There were no songs in that pack")
     elif len(made) == 1:
         a.flash("Added: " + made[0][1])
@@ -272,7 +322,7 @@ def draw(a):
         if not [x for x in p["list"] if x[-1] != "/"]:
             y = a.body_top + (len(p["list"]) + 1) * (a.lh + 4)
             if y < a.bottom() - 2 * a.lh:
-                a.t(V(12, y), "No song packs (.spk) in this folder.", bl.MUTED)
+                a.t(V(12, y), "No packs (.spk) or backup text (.txt) here.", bl.MUTED)
         a.end()
     elif p["m"] == "key":
         a.begin("Song key", "Enter or Back done")
@@ -289,14 +339,15 @@ def draw(a):
             y += a.lh
         a.end()
     else:
-        a.begin("Song packs", "Enter choose  Back")
-        a.sel = max(0, min(a.sel, 1))
-        a.list_view(["Open a song pack", "Song key\t" + ("kept here" if key_of(a) else "none")],
-                    chev=True)
-        y = a.body_top + 2 * a.blh + 12
+        a.begin("Packs + backup", "Enter choose  Back")
+        a.sel = max(0, min(a.sel, 2))
+        a.list_view(["Open a pack or backup", "Back up everything",
+                     "Song key\t" + ("kept here" if key_of(a) else "none")], chev=True)
+        y = a.body_top + 3 * a.blh + 12
         for part in bl.wrap("A pack is one file with a song in it, for a co-writer or "
-                            "another program. Write one from a song: Song > Export. "
-                            "With a song key, packs are encrypted.", a.cols - 4):
+                            "another program: Song > Export writes one. A backup has all "
+                            "songs, sets and ideas, as a file and as QR codes for a phone. "
+                            "With a song key, both are encrypted.", a.cols - 4):
             a.t(V(12, y), part, bl.MUTED)
             y += a.lh
         a.end()
@@ -329,12 +380,14 @@ def key(a, b):
             else:
                 p["m"] = "home"
     elif b in (BUTTON_UP, BUTTON_DOWN):
-        a.sel = 1 - a.sel
+        a.sel = (a.sel + (1 if b == BUTTON_DOWN else 2)) % 3
     elif b in SELECT:
         if a.sel == 0:
             st = a.vm.storage
             d = a.store.root + "/exports"
             browse(a, d if st.exists(d) else "/")
+        elif a.sel == 1:
+            ask_backup(a)
         else:
             key_menu(a)
     elif b == BUTTON_BACK:

@@ -82,7 +82,7 @@ class Shell:
         self.tidied, self.dwait, self.fresh, self.cfg_late, self.tm = -1, None, False, False, None
         self.dirty, self.msg, self.pop, self.anim, self.song, self.run = False, "", None, None, None, None
         self.sound_ok = True
-        self.held, self.wv, self.study = False, None, None
+        self.held, self.wv, self.study, self.qr, self.pk = False, None, None, None, None
         # metronome
         self.bpm, self.beat, self.dots, self.running = 120, 0, True, False
         self.taps, self.sig, self.sub, self.ramp = [], "4/4", 1, 0

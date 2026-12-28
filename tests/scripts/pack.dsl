@@ -11,8 +11,8 @@ down  enter  enter  wait:30
 enter
 # -- once more: encrypted without a question now
 enter  down  enter  wait:30
-# -- Settings > Song packs (one row above the example songs): show the key, then
+# -- Settings > Packs + backup (one row above the example songs): show the key, then
 #    open the pack: the song is added a second time
 back  right*4  up  enter
-down  enter  enter  wait:4  enter
-up  enter  wait:4  enter  wait:40
+down*2  enter  enter  wait:4  enter
+up*2  enter  wait:4  enter  wait:40

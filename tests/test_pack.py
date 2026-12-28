@@ -6,7 +6,7 @@ sys.path[:0] = [os.path.join(HERE, "..", "apps"), HERE]
 import test_prompt  # noqa: F401  (sets up stand-ins for the picoware modules)
 import test_track as tt
 from devicecard import DeviceCard
-from spad import examples, fmt, pack, seal, tabs
+from spad import examples, fmt, pack, seal, tabs, take
 from spad.store import Store, ROOT
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import songpack  # noqa: E402
@@ -51,7 +51,7 @@ def taken(store, data, key=None, step=0):
     r = pack.Reader(lambda at, n: data[at:at + n], len(data), key)
     for _ in r.check():
         pass
-    t = pack.Taker(store)
+    t = take.Taker(store)
     for o in r.lines():
         t.add(o)
     t.end()
@@ -103,7 +103,7 @@ class Packs(unittest.TestCase):
         lines = [json.loads(x) for x in zlib.decompress(data[21:-32]).decode().split("\n") if x]
         self.assertEqual(lines[0], {"songpad": 1, "kind": "songs", "made": "test", "songs": 1})
         self.assertEqual(sorted(lines[1]["song"]),
-                         ["capo", "key", "mode", "order", "tabs", "tags", "tempo", "time", "title", "wav"])
+                         ["capo", "id", "key", "mode", "order", "tabs", "tags", "tempo", "time", "title", "wav"])
         self.assertEqual([sorted(x)[0] for x in lines[2:]],
                          ["section"] * len(set(lines[1]["song"]["order"])) + ["tab"] * len(lines[1]["song"]["tabs"]))
         # encrypted: HKDF, AES-256 in counter mode from 0, HMAC over all that comes before

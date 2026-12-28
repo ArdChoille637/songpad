@@ -5,6 +5,7 @@ with playback, set lists, metronome, tuning notes, chord shapes, idea log. Chord
 like plucked strings and drums, not beeps. A song can have a WAV track: SongPad finds its beats
 and bars, and the lyrics scroll with the waveform while it plays. Plain JSON on the SD card, ChordPro and TXT export.
 A song can be handed to a co-writer as one file, a song pack, encrypted with a key you share once.
+Everything on the card can be backed up to a phone, as QR codes the phone's camera reads.
 Autosave every ~3 s of edits, plus a revision history (up to 20 snapshots per song, restore is
 undoable). Five example songs can be added from Settings.
 
@@ -99,7 +100,7 @@ settings. It is how a song gets to a co-writer or a bandmate, on a card, by mail
 other way, and into other programs.
 
 - **Write one**: Song > Export > *Song pack*. It lands in `/picoware/songpad/exports/`.
-- **Open one**: Settings > *Song packs + key* > *Open a song pack*, and pick the file. The
+- **Open one**: Settings > *Packs + backup* > *Open a pack or backup*, and pick the file. The
   song is added as a new song. Nothing already on the card is ever replaced, so opening
   a pack twice gives two copies.
 - **The song key.** The first time you write a pack, SongPad offers to make a song key:
@@ -107,8 +108,8 @@ other way, and into other programs.
   proves the pack was not changed on the way. Keep the key as a password, in the app
   that keeps your other passwords, and give it to your co-writers once. They type it the
   first time they open one of your packs, and SongPad keeps it from then on (if they
-  have none of their own yet). *Song packs + key* shows the key again, takes a key you
-  were given, or removes it. Whoever has the key can read the packs: it is the only
+  have none of their own yet). *Packs + backup* > *Song key* shows the key again, takes
+  a key you were given, or removes it. Whoever has the key can read the packs: it is the only
   secret. SongPad keeps it on the card (in `settings.json`), so whoever has your card
   has your key. Without a key, packs are not encrypted and anyone can read them.
 - **On a computer**: `python3 tools/songpack.py show Song.spk` prints the songs with
@@ -116,6 +117,38 @@ other way, and into other programs.
   open and described in [docs/song-pack.md](docs/song-pack.md), for a co-writer's
   program or a DAW plugin.
 - A pack carries the song, not its sound: a WAV track stays on the card it is on.
+
+## Backup to a phone
+
+Settings > *Packs + backup* > *Back up everything* writes one file,
+`/picoware/songpad/exports/backup.spk`, with every song, the set lists, the ideas and
+the settings in it. With a song key it can be encrypted. Copy that file off the card and
+you have a backup.
+
+Without a cable or a card reader, the same file goes to a phone through its camera:
+
+- When the backup is written, choose *Show it as QR codes*. SongPad shows the file as a
+  row of codes, one at a time: Enter for the next, Left for the one before.
+- Point the phone's camera at each code and copy the text it reads into one note. The
+  order does not matter, and a code that was read twice does no harm.
+- **S** changes the size of the squares: large (the most codes, the easiest to read),
+  middle, or small (the fewest codes; needs a steady hand and a good camera). The five
+  example songs are 7, 3 or 2 codes. As a rough guide, a middle code holds one or two
+  songs.
+- The screen stays bright while a code is shown.
+
+**Restoring is done by hand for now**, until there is a phone app. Put the note's text
+in a `.txt` file in `/picoware/songpad/exports/` on the card, then Settings > *Packs +
+backup* > *Open a pack or backup* and pick it (or pick `backup.spk` itself). SongPad
+finds the parts in the text, in any order and with anything else around them, says
+which part is missing if one is, and then adds everything: the songs as new songs, the
+sets, the ideas and the settings. Nothing on the card is replaced, so restoring onto a
+card that still has the songs gives them twice. An encrypted backup asks for the song
+key if the device has none. The key is never in the backup, so keep it somewhere else.
+
+A backup holds the words and the music as written, not sound: WAV tracks stay where
+they are. `python3 tools/songpack.py join note.txt backup.spk` puts the text together
+on a computer, and [docs/song-pack.md](docs/song-pack.md) describes the parts.
 
 ## Sets
 
@@ -166,7 +199,7 @@ All of it works offline, from word banks on the card.
 ## Settings
 
 Animation (Smooth / Quick / Off), Theme (Classic / Ocean / Ember), Menu sounds, Metronome click,
-Instrument sounds (On / Off), **Song packs + key** (see above), **Add example songs**, and **About**, which shows free memory, how
+Instrument sounds (On / Off), **Packs + backup** (see above), **Add example songs**, and **About**, which shows free memory, how
 long one screen redraw takes on this device and how long a sound takes to start.
 
 ## Instrument sounds
@@ -218,12 +251,16 @@ songs: edit, transpose or delete them like your own.
     bend above 85% of full scale, dither, and noise shaping for files of 30 kHz and up. A
     viper loop too.
   - `scr_wave.py`, `wave_view.py` - the Track screen: its keys and menus, and its picture.
-  - `pack.py` - song packs: writes and reads them a piece at a time, and checks every
-    value in a pack before a song is made of it. `seal.py` - the cryptography: HMAC, HKDF,
-    AES-256 in counter mode and the song key, on the firmware's SHA-256 (and its AES,
-    where it has one). `squeeze.py` - packs text as zlib (the firmware can only unpack)
-    and unpacks it, 8 KB at a time. `scr_pack.py` - the screen. All four are loaded only
+  - `pack.py` - song packs and backups: writes and reads them a piece at a time.
+    `take.py` - checks every value in a pack before a song is made of it, and takes in a
+    backup's sets, ideas and settings. `seal.py` - the cryptography: HMAC, HKDF, AES-256
+    in counter mode and the song key, on the firmware's SHA-256 (and its AES, where it
+    has one). `squeeze.py` - packs text as zlib (the firmware can only unpack) and
+    unpacks it, 8 KB at a time. `scr_pack.py` - the screen. All of them are loaded only
     while that screen is open.
+  - `qr.py` - makes QR codes of capitals and digits, any size the standard has.
+    `armor.py` - base32, and a file cut into text parts that are found again in a note,
+    whatever order they are in. `scr_qr.py` - the screen that shows a backup as codes.
   - `examples.py` - the example songs, loaded only while they are being added
   - `rare.py` - About, adding the examples and the ChordPro export: seldom used, so kept
     out of `app.py`, which the PicoCalc has to hold whole while it loads it
@@ -264,8 +301,9 @@ songs: edit, transpose or delete them like your own.
 - `tools/card.py heal` (run by the installer) copies the song data to `backups/`, checks it,
   and writes it back, so that every folder on the card is computer-made, including the ones
   older versions filled past 6 files. It changes nothing unless every check passes.
-- `tools/songpack.py` reads and makes song packs on a computer, with Python's own
-  libraries; `docs/song-pack.md` describes the format.
+- `tools/songpack.py` reads and makes song packs and backups on a computer, with Python's
+  own libraries, and puts a backup together from the text of its QR codes;
+  `docs/song-pack.md` describes the format.
 - Colors are picked from the 256 the PicoCalc screen can really show (`blades.snap`), so the
   simulator and the device look the same.
 
@@ -306,6 +344,15 @@ songs: edit, transpose or delete them like your own.
   and checks what must add nothing: a changed or cut file, another key, nonsense inside,
   a card that fails halfway. It also runs the screens in the app and `tools/songpack.py`.
 - `tests/scripts/sim.sh pack` - writes an encrypted pack in the simulator and opens it again.
+- `tests/test_qr.py` holds the QR codes of every size against check sums of codes that were
+  compared, square by square, with the ones the `qrcode` library makes, and does the
+  arithmetic of their check bytes again in another way.
+- `tests/test_back.py` backs up a card with songs, sets, ideas and settings and restores it
+  on another; cuts the file into text parts and puts them together from notes in any
+  order, in small letters, with broken lines, other words, parts twice or missing; reads
+  the codes off the screen's pixels in the app; and restores from such text there.
+- `tests/scripts/sim.sh backup` - backs up the example songs in the simulator and shows the
+  codes in all three sizes.
 - `tests/test_words.py` checks the word banks, the look-ups, the themes and the rhyme ranking.
 - `tests/scripts/sim.sh words` - rhymes, similar words and themes in the simulator.
 - `tests/scripts/sim.sh sound` - adds the example songs, then strums and plays tabs with the

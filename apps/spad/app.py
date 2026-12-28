@@ -115,7 +115,8 @@ class App:
         self.rview = "r"     # "r" rhymes, "t" thesaurus
         self.rword = ""
         self.wv = None       # the Track screen's state (scr_wave.py), None = not open
-        self.pk = None       # ... and the song packs screen's (scr_pack.py)
+        self.pk = None       # ... the packs screen's (scr_pack.py), the QR codes' (scr_qr.py)
+        self.qr = None
         self.held = False    # Picoware's low power mode is being kept off (see awake)
         self.start_anim("intro")
 
@@ -353,17 +354,21 @@ class App:
         mod = sys.modules[name]
         self.mods.append((self.mode, mod))
         while len(self.mods) > 2:
-            old = self.mods.pop(0)
-            # (WITH: the other files that a large screen is made of)
-            for m in ("scr_" + old[0],) + getattr(old[1], "WITH", ()):
+            self.drop(self.mods[0][0])
+        gc.collect()
+        return mod
+
+    def drop(self, mode):
+        """Unload a screen, and the other files it is made of (its WITH)."""
+        import sys
+        for old in [m for m in self.mods if m[0] == mode]:
+            self.mods.remove(old)
+            for m in ("scr_" + mode,) + getattr(old[1], "WITH", ()):
                 sys.modules.pop("spad." + m, None)
                 try:
                     delattr(sys.modules["spad"], m)
                 except Exception:
                     pass
-            old = None
-        gc.collect()
-        return mod
 
     def go(self, mode, push=True):
         prev = (self.mode, self.sel, self.scroll)
@@ -549,7 +554,8 @@ class App:
         kept off while something runs by itself (a track, a play-along, the metronome,
         listening to a file, copying it, a study), until the next key after that."""
         w = self.wv
-        busy = (self.clk is not None or self.study is not None
+        busy = (self.clk is not None or self.study is not None or self.qr is not None
+                or (self.pk is not None and self.pk.get("m") == "work")
                 or (w is not None and (w["m"] in ("scan", "copy") or w["t0"] is not None)))
         if busy != self.held and (busy or b != -1):
             self.power(not busy)
@@ -1358,7 +1364,7 @@ class App:
                 "Metronome click\n" + ("On" if c.get("click") else "Off"),
                 "Instrument sounds\n" + ("Off" if not c.get("inst", 1) else
                                          "On" if self.inst_on() else "Not on card"),
-                "Song packs + key\n>",
+                "Packs + backup\n>",
                 "Add example songs\n>",
                 "About SongPad\n>"]
 
