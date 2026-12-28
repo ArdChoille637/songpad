@@ -36,6 +36,13 @@ if [ "${name#lock}" != "$name" ]; then  # a lock that is already on (gen.py know
     printf '{"lock": {"k": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "t": 0, "n": 0, "s": "", "b": ""}}' \
         > "$data/settings.json"
 fi
+if [ "$name" = vault2 ]; then  # a card that is encrypted already: the example songs, sealed
+    mkdir -p "$data/songs" "$data/ideas" "$data/exports"
+    python3 "$repo/tools/card.py" examples "$pw/simulator/sdcard" > /dev/null
+    SONGPAD_PASSPHRASE=tapedeckfourtrack python3 "$repo/tools/vault.py" seal "$data" "$data.sealed" > /dev/null
+    rm -rf "$data"
+    mv "$data.sealed" "$data"
+fi
 python3 -I "$here/gen.py" "$here/$name.dsl" > "$out/$name.txt"
 frames=$(awk '$1=="wait"{f+=$2} $1=="keys"{f+=1} END{print f+40}' "$out/$name.txt")
 (cd "$pw" && sh tools/run-micropython-desktop.sh --headless --audio silent --network offline \

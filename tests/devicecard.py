@@ -103,14 +103,17 @@ class DeviceCard:
         self.dirs[path] = _Dir(True)
         return True
 
-    def read(self, path, mode="r"):
+    def size(self, path):
+        return len(self.read(path, "rb"))
+
+    def read(self, path, mode="r", index=0, count=0):
         path = self._norm(path)
         if path not in self.files:
             raise FileNotFoundError(path)
         data = self.files[path]
-        if mode == "r":  # text; any other mode gives the bytes
-            return data.decode() if isinstance(data, bytes) else data
-        return data if isinstance(data, bytes) else data.encode()
+        data = data if isinstance(data, bytes) else data.encode()
+        data = data[index:index + count] if count else data[index:]
+        return data.decode() if mode == "r" else data  # text; any other mode gives the bytes
 
     def write(self, path, data, mode="w"):
         path = self._norm(path)

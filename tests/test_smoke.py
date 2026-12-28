@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import test_prompt  # noqa: F401  (sets up stand-ins for the picoware modules)
 import test_track as tt
 import test_lock as tl
-from spad import lock, look
+from spad import lock, look, vault
 
 B = test_prompt.buttons
 if not hasattr(time, "ticks_diff"):
@@ -312,6 +312,105 @@ class Walk(tt.Base):
                 self.a.d = self.vm.draw
                 self.wander(seed, 150)
         finally:
+            shutil.rmtree(keep)
+
+
+    # -- a card that is encrypted (vault.py)
+    PHRASE = "nobody types this by chance"
+
+    def answer(self, text):
+        """Type into the prompt that is open."""
+        a = self.a
+        self.assertEqual(a.mode, "ask")
+        a.finish_ask(text)
+        for _ in range(5000):
+            if not a.vt or a.vt["m"] not in ("wait", "work"):
+                break
+            self.idle(30)
+
+    def encrypt(self):
+        a = self.a
+        a.setup_change("vault")
+        self.press(B.BUTTON_CENTER)
+        self.answer(self.PHRASE)
+        self.answer(self.PHRASE)
+        self.assertEqual(a.vt["m"], "done")
+        self.press(B.BUTTON_CENTER)
+        self.assertTrue(a.store.box)
+
+    def open_card(self):
+        """SongPad is opened on the encrypted card, and the passphrase typed."""
+        self.a = a = tl.Pad(self.vm)
+        a.d = self.vm.draw
+        self.assertEqual(a.mode, "vault")
+        self.press(B.BUTTON_CENTER)
+        self.answer(self.PHRASE)
+        if a.vt and a.vt["m"] == "done":
+            self.press(B.BUTTON_CENTER)
+        return a
+
+    def test_keys_at_random_on_an_encrypted_card(self):
+        high, vault.HIGH = vault.HIGH, vault.LOW
+        try:
+            self.encrypt()
+            for seed in range(300, 300 + self.SEEDS // 2):
+                self.wander(seed, self.STEPS)
+                if seed % 2:
+                    self.a.flush(True)
+                    a = self.open_card()   # closed and opened again: the passphrase
+                    self.assertEqual((a.mode, bool(a.store.box)), ("blades", True))
+            self.a.flush(True)
+            self.sound()
+            for path in self.files():       # and nothing of SongPad's is left plain
+                if path.endswith(".json"):
+                    with open(path, "rb") as f:
+                        self.assertEqual(f.read(4), b"SPV1", path)
+        finally:
+            vault.HIGH = high
+
+    def test_keys_at_random_on_an_encrypted_card_with_damaged_files(self):
+        high, vault.HIGH = vault.HIGH, vault.LOW
+        self.encrypt()
+        self.a.flush(True)
+        keep = self.root + "-whole"
+        shutil.copytree(self.root + "/picoware/songpad", keep)
+        try:
+            opened = 0
+            for seed in range(400, 400 + self.DAMAGED // 2):
+                rnd = random.Random(seed)
+                shutil.rmtree(self.root + "/picoware/songpad")
+                shutil.copytree(keep, self.root + "/picoware/songpad")
+                for path in rnd.sample(self.files(), rnd.choice((1, 1, 2, 4))):
+                    with open(path, "rb") as f:
+                        raw = bytearray(f.read())
+                    how = rnd.random()
+                    if how < 0.3:
+                        raw = raw[:rnd.randrange(len(raw))]
+                    elif how < 0.4:
+                        raw = bytearray(rnd.choice((b"", b"SPV1", b"{}", b"[]", b"\x00" * 40)))
+                    else:
+                        at = rnd.randrange(len(raw))
+                        raw[at] = raw[at] ^ rnd.choice((1, 0x20, 0xFF))
+                    with open(path, "wb") as f:
+                        f.write(raw)
+                try:
+                    self.a = a = tl.Pad(self.vm)
+                    a.d = self.vm.draw
+                    if a.mode == "vault":      # (not, when the settings were made plain "{}")
+                        self.press(B.BUTTON_CENTER)
+                        self.answer(self.PHRASE)
+                    opened += bool(a.store.box)
+                except OSError as e:
+                    if str(e) == "vault":      # nothing left tells the card's key: SongPad
+                        continue               # says so and does not start
+                    raise
+                except Exception as e:
+                    raise AssertionError("seed %d: SongPad does not start: %s: %s" % (
+                        seed, type(e).__name__, e)) from e
+                self.wander(seed, 150)
+            self.assertGreater(opened, self.DAMAGED // 2 - 4)  # (damage seldom reaches the key)
+        finally:
+            vault.HIGH = high
             shutil.rmtree(keep)
 
 

@@ -107,6 +107,7 @@ def give(store, sids, w, kind="songs", made=""):
         cfg = store.settings()
         cfg.pop("key", None)  # the song key is never in a backup: it may be what opens it
         cfg.pop("lock", None)  # ... nor the lock's secret
+        cfg.pop("vault", None)
         w.line({"settings": cfg})
     w.end()
 

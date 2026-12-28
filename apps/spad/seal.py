@@ -1,19 +1,13 @@
-# The cryptography of song packs and the lock. Nothing here is home-made: it is
-# SHA-256 and HMAC (RFC 2104), HKDF (RFC 5869), AES-256 in counter mode (FIPS 197,
-# SP 800-38A), the six-digit codes of authenticator apps (TOTP, RFC 6238) and base32
-# (RFC 4648), so any other program can do the same with its own library. docs/song-pack.md
-# says how the pieces are put together. Pure logic: the tests run it against the
-# examples in those standards.
+# The cryptography of song packs and the lock: the song key, the keys of a pack, and
+# the six-digit codes of authenticator apps (TOTP, RFC 6238) with base32 (RFC 4648).
+# HMAC, HKDF and AES are in crypt.py, which the encrypted files on the card use as
+# well. docs/song-pack.md says how the pieces are put together. Pure logic: the tests
+# run it against the examples in those standards.
 import hashlib
 from spad.armor import B32, b32e, b32d  # noqa: F401  (base32 lives there)
+from spad.crypt import rand, Mac, mac, hkdf, same, aes, Ctr  # noqa: F401
 
 INFO = b"SongPad pack v1"
-
-
-def rand(n):
-    """n bytes nobody can guess (the PicoCalc's chip has a noise source for this)."""
-    from os import urandom
-    return urandom(n)
 
 
 # ---- SHA-1, for the six-digit codes only, where the firmware has none ----------
@@ -56,155 +50,6 @@ class _Sha1:
 def sha1(data=b""):
     f = getattr(hashlib, "sha1", None)
     return f(data) if f else _Sha1(data)
-
-
-# ---- HMAC and HKDF ---------------------------------------------------------------
-class Mac:
-    """HMAC, fed piece by piece. SHA-256 unless another hash is given."""
-
-    def __init__(self, key, sha=None):
-        self.sha = sha = sha or hashlib.sha256
-        if len(key) > 64:
-            key = sha(key).digest()
-        key = key + bytes(64 - len(key))
-        self.o = bytes(b ^ 0x5C for b in key)
-        self.h = sha(bytes(b ^ 0x36 for b in key))
-
-    def update(self, data):
-        self.h.update(data)
-
-    def digest(self):
-        return self.sha(self.o + self.h.digest()).digest()
-
-
-def mac(key, data, sha=None):
-    m = Mac(key, sha)
-    m.update(data)
-    return m.digest()
-
-
-def hkdf(key, salt, info, n):
-    """n bytes of key material from a key (RFC 5869, with SHA-256)."""
-    prk = mac(salt, key)
-    out, t, i = b"", b"", 1
-    while len(out) < n:
-        t = mac(prk, t + info + bytes((i,)))
-        out += t
-        i += 1
-    return out[:n]
-
-
-def same(a, b):
-    """Compares two checks without stopping at the first difference."""
-    if len(a) != len(b):
-        return False
-    x = 0
-    for i in range(len(a)):
-        x |= a[i] ^ b[i]
-    return x == 0
-
-
-# ---- AES-256 ------------------------------------------------------------------
-# Picoware's firmware has AES built in (cryptolib). The few lines below do the same
-# in plain Python, slowly, for a firmware without it and for a computer.
-_SB = _X2 = None
-
-
-def _tables():
-    global _SB, _X2
-    sb, p, q = bytearray(256), 1, 1
-    while True:
-        p = (p ^ (p << 1) ^ (0x1B if p & 0x80 else 0)) & 0xFF
-        q ^= q << 1
-        q ^= q << 2
-        q ^= q << 4
-        q &= 0xFF
-        if q & 0x80:
-            q ^= 0x09
-        x = q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4)
-        sb[p] = (x ^ 0x63) & 0xFF
-        if p == 1:
-            break
-    sb[0] = 0x63
-    _SB = bytes(sb)
-    _X2 = bytes(((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF for a in range(256))
-
-
-class _Aes:
-    def __init__(self, key):
-        if _SB is None:
-            _tables()
-        w, sb, rc = bytearray(key) + bytearray(208), _SB, 1
-        for i in range(32, 240, 4):
-            t = w[i - 4:i]
-            if i % 32 == 0:
-                t = bytes((sb[t[1]] ^ rc, sb[t[2]], sb[t[3]], sb[t[0]]))
-                rc = _X2[rc]
-            elif i % 32 == 16:
-                t = bytes(sb[x] for x in t)
-            for j in range(4):
-                w[i + j] = w[i - 32 + j] ^ t[j]
-        self.w = bytes(w)
-
-    def encrypt(self, data):
-        out = bytearray(data)
-        w, sb, x2 = self.w, _SB, _X2
-        for at in range(0, len(out), 16):
-            s = [out[at + i] ^ w[i] for i in range(16)]
-            for r in range(16, 240, 16):
-                t = (sb[s[0]], sb[s[5]], sb[s[10]], sb[s[15]], sb[s[4]], sb[s[9]], sb[s[14]],
-                     sb[s[3]], sb[s[8]], sb[s[13]], sb[s[2]], sb[s[7]], sb[s[12]], sb[s[1]],
-                     sb[s[6]], sb[s[11]])
-                if r == 224:
-                    s = [t[i] ^ w[r + i] for i in range(16)]
-                    break
-                for c in (0, 4, 8, 12):
-                    a, b, d, e = t[c], t[c + 1], t[c + 2], t[c + 3]
-                    x = a ^ b ^ d ^ e
-                    s[c] = a ^ x ^ x2[a ^ b] ^ w[r + c]
-                    s[c + 1] = b ^ x ^ x2[b ^ d] ^ w[r + c + 1]
-                    s[c + 2] = d ^ x ^ x2[d ^ e] ^ w[r + c + 2]
-                    s[c + 3] = e ^ x ^ x2[e ^ a] ^ w[r + c + 3]
-            out[at:at + 16] = bytes(s)
-        return bytes(out)
-
-
-def aes(key, plain=False):
-    """Something with encrypt(whole 16-byte blocks) for a 32-byte key."""
-    if not plain:
-        try:
-            from cryptolib import aes as native
-            return native(key, 1)  # 1 = each block by itself; the counting is done here
-        except ImportError:
-            pass
-    return _Aes(key)
-
-
-class Ctr:
-    """AES-256 in counter mode: run() both encrypts and decrypts. The counter is a
-    16-byte number, highest byte first, that goes up by one for every block."""
-
-    def __init__(self, key, start=0, plain=False):
-        self.aes = aes(key, plain)
-        self.n = start
-        self.ks, self.k = b"", 0
-
-    def run(self, buf):
-        """Changes the bytearray `buf` in place."""
-        n, ks, k, i = len(buf), self.ks, self.k, 0
-        while i < n:
-            if k == len(ks):
-                blocks = min(32, (n - i + 15) // 16)
-                ks = self.aes.encrypt(b"".join(
-                    ((self.n + j) & ((1 << 128) - 1)).to_bytes(16, "big") for j in range(blocks)))
-                self.n += blocks
-                k = 0
-            m = min(n - i, len(ks) - k)
-            for j in range(m):
-                buf[i + j] ^= ks[k + j]
-            i += m
-            k += m
-        self.ks, self.k = ks, k
 
 
 # ---- the song key ---------------------------------------------------------------

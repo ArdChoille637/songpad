@@ -275,13 +275,16 @@ def done(a):
                     a.qr = None
             a.popup("Backup: %.1f KB, written in %d s" % (size / 1024, a.since(p["t0"]) // 1000),
                     [("Show it as QR codes", codes), ("Done", None)])
+            if a.store.box and not locked:  # on an encrypted card it is the one plain copy
+                a.flash("This backup is not encrypted")
             return
         if p.pop("then", None) == "key":
             p["m"], p["do"] = "key", "back"
         elif p.get("do") == "out":
             leave(a)
-        text = ("Encrypted: " + name) if locked else "Saved %s, %.1f KB" % (name, size / 1024)
-        a.flash(text if len(text) < 38 else text[:text.rfind(".spk")])  # (what fits)
+        text = ("Encrypted: " + name) if locked else ("Not encrypted: " + name) if a.store.box \
+            else "Saved %s, %.1f KB" % (name, size / 1024)
+        a.flash(text if len(text) < 38 else text[:text.rfind(".spk")][:37])  # (what fits)
         return
     if p["step"] < 0:  # the parts are all there: now they are read as a pack
         read(a, p["path"], p["key"], p["ps"])

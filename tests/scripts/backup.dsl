@@ -2,8 +2,8 @@
 # Run it with: tests/scripts/sim.sh backup
 #
 # -- the example songs, then Settings > Packs + backup > Back up everything
-right*4  down*7  enter  wait:10
-up*2  enter
+right*4  down*8  enter  wait:10
+up*3  enter
 down  enter  wait:60
 # -- "Backup written": show it as QR codes. The first page, then the first two codes
 enter  wait:4

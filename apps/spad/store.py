@@ -61,6 +61,9 @@ class Store:
         self.bad = False      # a write failed: the app says so, and clears this
         self.lost_cfg = False  # settings.json is there and could not be read
         self._last = {}  # path -> mark of the last JSON written there (see write_json)
+        self.box = None       # the keys, while the files on the card are encrypted (vault.py)
+        self.plain = False    # ... and being changed back: read with the keys, written plain
+        self.need = False     # the card is encrypted: without the keys nothing is written
         self._mk(root)
         self._mk(root + "/songs")
         self._mk(root + "/ideas")
@@ -83,7 +86,7 @@ class Store:
             try:
                 if not self.st.exists(path):
                     return default
-                raw = self.st.read(path)
+                raw = self.unsealed(path)[0] if self.box else self.st.read(path)
                 if isinstance(raw, bytes):
                     raw = raw.decode()
                 if raw:
@@ -105,7 +108,7 @@ class Store:
         sig = _sig(s)
         if self._last.get(path) == sig:
             return True
-        if not self.write_text(path, s):
+        if not self.write_data(path, s):
             return False
         if len(self._last) >= 24:
             self._last = {}
@@ -114,7 +117,48 @@ class Store:
 
     def write_text(self, path, text):
         try:
-            ok = bool(self.st.write(path, text))
+            ok = not (self.need and not self.box) and bool(self.st.write(path, text))
+        except MemoryError:
+            raise
+        except Exception:
+            ok = False
+        if not ok:
+            self.bad = True
+            self._last.pop(path, None)
+        return ok
+
+    # ---- encrypted files (vault.py: its Box seals and opens) ----
+    def shut(self):
+        """A file that tells that this card is encrypted, "" when it is not. Looked at
+        before there are keys: the settings, or the song list when those are lost."""
+        for name in ("/settings.json", "/index.json"):
+            try:
+                if (self.st.exists(self.root + name)
+                        and bytes(self.st.read(self.root + name, "rb", 0, 4)) == b"SPV1"):
+                    return self.root + name
+            except Exception:
+                pass
+        return ""
+
+    def unsealed(self, path):
+        """(the text of a file as bytes, its length), whether it is sealed or plain:
+        both are on the card while it is changed over."""
+        st = self.st
+        first = st.read(path, "rb", 0, 4096)
+        if bytes(first[:4]) != b"SPV1":
+            if len(first) == 4096:
+                first = st.read(path, "rb")
+            return first, len(first)
+        size = len(first) if len(first) < 4096 else st.size(path)
+        return self.box.open(first, lambda at: st.read(path, "rb", at, 4096), size)
+
+    def write_data(self, path, text):
+        """Write one of SongPad's own files: sealed, when the card is encrypted."""
+        if not self.box or self.plain:
+            return self.write_text(path, text)
+        st = self.st
+        try:
+            ok = self.box.seal(text, lambda piece, first: st.write(path, piece, "w" if first else "b"))
         except MemoryError:
             raise
         except Exception:
@@ -607,7 +651,7 @@ class Store:
         self._mk(p[:p.rfind("/")])
         # not write_json: that keeps a copy of everything it writes, and these are big
         body = {"seq": seq, "song": song, "secs": secs, "tabs": tabs_by_id}
-        if not self.write_text(p, _js().dumps(body)):
+        if not self.write_data(p, _js().dumps(body)):
             return 0
         idx.append(e)
         while len(idx) > self.MAX_REV:

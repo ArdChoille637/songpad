@@ -19,7 +19,7 @@ diff -rq -x __pycache__ -x .DS_Store apps/spad "$SD/picoware/apps/spad" && cmp a
 # cannot break when they fill up (see tools/card.py); a copy is kept in backups/ first.
 python3 tools/card.py heal "$SD" || echo "!! song folders were left as they are (see above)"
 if [ "$1" = "--examples" ]; then
-    python3 tools/card.py examples "$SD"
+    python3 tools/card.py examples "$SD" || echo "!! the example songs were not added (see above)"
 fi
 find "$SD/picoware/songpad" -name '._*' -delete 2>/dev/null || true
 python3 tools/card.py list "$SD"

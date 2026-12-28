@@ -123,6 +123,12 @@ class App:
         self.qr = None
         self.held = False    # Picoware's low power mode is being kept off (see awake)
         self.lk = bool(self.cfg.get("lock"))  # the lock (scr_lock.py): True = locked
+        self.vt = None       # the encryption's screens (scr_vault.py)
+        if self.store.shut() or isinstance(self.cfg.get("vault"), dict):
+            self.store.need = True  # the card is encrypted: first the passphrase
+            if not self.go("vault", False):
+                raise OSError("vault")
+            return
         if not self.lk:
             self.start_anim("intro")
         elif not self.go("lock", False):
@@ -420,6 +426,11 @@ class App:
         kb.reset()
         kb.title = self.ask_title = title
         self.ask_prev = prev
+        if prev is False:  # a passphrase: no words are offered, and look.prompt hides it
+            try:
+                kb._auto_complete_words_set = True
+            except Exception:
+                pass
         kb.response = initial
         self.ask_cb = cb
         self.ask_max = max_chars
@@ -565,6 +576,7 @@ class App:
         w = self.wv
         busy = (self.clk is not None or self.study is not None or self.qr is not None
                 or (self.pk is not None and self.pk.get("m") == "work")
+                or (self.vt is not None and self.vt["m"] in ("wait", "work"))
                 or (w is not None and (w["m"] in ("scan", "copy") or w["t0"] is not None)))
         if busy != self.held and (busy or b != -1):
             self.power(not busy)
@@ -729,8 +741,9 @@ class App:
     def lost(self, e):
         """A screen could not be (re)loaded, e.g. no memory: fall back to the menu."""
         print("[SongPad] screen lost", self.mode, type(e).__name__, e)
-        if self.mode == "lock":
-            self.vm.back()  # (never past the lock)
+        g = self.lk
+        if g is True or (g and g["gate"]) or (self.store.need and not self.store.box):
+            self.vm.back()  # (never past the lock, nor into an encrypted card)
             return
         if self.run:
             self.end_run()
@@ -814,7 +827,8 @@ class App:
     INFO = ("title", "key", "mode", "tempo", "capo", "time",
             "metro", "wave", "shapes", "stats", "toset", "export", "theme")
     FIELDS = ("key", "mode", "tempo", "capo", "time")  # changed in place with the arrows
-    SETUP = ("anim", "theme", "uisound", "click", "inst", "packs", "lock", "examples", "about")
+    SETUP = ("anim", "theme", "uisound", "click", "inst", "packs", "lock", "vault", "examples",
+             "about")
     ANIMS = ("smooth", "quick", "off")
     # ms for a blade flip. A key press always cuts a slide short, so a longer,
     # gentler slide never makes the menu wait.
@@ -1342,6 +1356,7 @@ class App:
                                          "On" if self.inst_on() else "Not on card"),
                 "Packs + backup\n>",
                 "Lock\n" + ("On >" if c.get("lock") else "Off >"),
+                "Encrypt the card\n" + ("On >" if self.store.box else "Off >"),
                 "Add example songs\n>",
                 "About SongPad\n>"]
 
@@ -1353,8 +1368,8 @@ class App:
         if key == "packs":
             self.packs()
             return
-        if key == "lock":
-            self.go("lock")
+        if key in ("lock", "vault"):
+            self.go(key)
             return
         if key == "anim":
             i = self.ANIMS.index(c["anim"]) if c.get("anim") in self.ANIMS else 0

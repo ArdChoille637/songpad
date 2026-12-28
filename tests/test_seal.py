@@ -2,7 +2,7 @@
 standards it follows, and the packer (squeeze.py) against zlib."""
 import os, sys, unittest, zlib
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "apps"))
-from spad import seal, squeeze
+from spad import seal, squeeze, aes_py
 
 H = bytes.fromhex
 
@@ -10,7 +10,7 @@ H = bytes.fromhex
 class Standards(unittest.TestCase):
     def test_aes_256_is_fips_197(self):
         k = H("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
-        for one in (seal._Aes(k), seal.aes(k), seal.aes(k, True)):
+        for one in (aes_py.Aes(k), seal.aes(k), seal.aes(k, True)):
             self.assertEqual(one.encrypt(H("00112233445566778899aabbccddeeff")).hex(),
                              "8ea2b7ca516745bfeafc49904b496089")
 

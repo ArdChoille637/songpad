@@ -82,11 +82,14 @@ def prompt(a):
     except Exception:
         sug = []
     cap = "%d/%d" % (len(text), a.ask_max) if a.ask_max else "%d" % len(text)
+    prev = a.ask_prev
+    if prev is False:  # a passphrase: only the character typed last can be read
+        prev, sug, text = None, [], "*" * (len(text) - 1) + text[-1:]
     d.erase()
     a.header(0, a.W, a.ask_title, col, cap)
-    a.hintbar("Enter save  L/R move" + ("  Down pick a word" if sug else "") + "  Back cancel")
+    a.hintbar("Enter " + ("done" if a.ask_prev is False else "save") + "  L/R move"
+              + ("  Down pick a word" if sug else "") + "  Back cancel")
     x, y = 10, a.body_top + 6
-    prev = a.ask_prev
     if prev:
         a.t(V(x, y), bl.fit(prev, a.cols - 3), bl.MUTED)
         y += a.lh + 6

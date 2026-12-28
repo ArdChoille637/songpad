@@ -10,8 +10,11 @@ class FakeStorage:
     def p(self, path): return self.r + path
     def exists(self, path): return os.path.exists(self.p(path))
     def mkdir(self, path): os.mkdir(self.p(path)); return True
-    def read(self, path, mode="r"):
-        with open(self.p(path), "r" if mode == "r" else "rb") as f: return f.read()
+    def size(self, path): return os.path.getsize(self.p(path))
+    def read(self, path, mode="r", index=0, count=0):
+        with open(self.p(path), "r" if mode == "r" else "rb") as f:
+            f.seek(index)
+            return f.read(count) if count else f.read()
     def write(self, path, data, mode="w"):  # Picoware: any other mode adds bytes to the end
         with open(self.p(path), mode if mode in ("w", "a") else "ab") as f: f.write(data)
         return True

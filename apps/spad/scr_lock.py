@@ -222,8 +222,8 @@ def draw(a):
         y = text(a, y, "It needs the clock, which Picoware sets over WiFi. Away from WiFi "
                        "you type the time first.")
         text(a, y, "It keeps someone who picks this device up out of SongPad. The songs "
-                   "stay plain files on the card: a computer, or Picoware's file manager, "
-                   "still reads them.", bl.MUTED)
+                   "stay plain files that a computer, or Picoware's file manager, reads: "
+                   "Settings > Encrypt the card closes that.", bl.MUTED)
     elif m == "key":
         a.begin("The key for the app", "Enter next  K the QR code  Back")
         y = text(a, y, "Or type this key into the app (in Apple Passwords: Set Up Code, "

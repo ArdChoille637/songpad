@@ -2,7 +2,7 @@
 # Run it with: tests/scripts/sim.sh sound
 #
 # -- Settings: add the example songs, twice (the second time adds nothing)
-right*4  down*7  enter  wait:10  enter  wait:10
+right*4  down*8  enter  wait:10  enter  wait:10
 left*4
 # -- Amazing Grace: hear a chord in the lyrics, chart with play-along
 down  enter
@@ -17,4 +17,4 @@ back
 # -- chord shapes: strum, another voicing, with a capo, the next chord
 right*3  down  enter  enter  v  enter  +  enter  right  enter  back
 # -- instrument sounds off (plain tones), strum, and on again
-right  down*4  enter  left  enter  enter  back  right  enter
+right  up*4  enter  left  enter  enter  back  right  enter

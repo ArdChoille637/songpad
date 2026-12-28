@@ -6,7 +6,8 @@ like plucked strings and drums, not beeps. A song can have a WAV track: SongPad 
 and bars, and the lyrics scroll with the waveform while it plays. Plain JSON on the SD card, ChordPro and TXT export.
 A song can be handed to a co-writer as one file, a song pack, encrypted with a key you share once.
 Everything on the card can be backed up to a phone, as QR codes the phone's camera reads.
-SongPad can be locked with the six-digit codes of an authenticator app.
+SongPad can be locked with the six-digit codes of an authenticator app, and the songs on the
+card can be encrypted with a passphrase.
 Autosave every ~3 s of edits, plus a revision history (up to 20 snapshots per song, restore is
 undoable). Five example songs can be added from Settings.
 
@@ -217,19 +218,64 @@ no password to think up and nothing to sign up for.
   turns the lock off. Turning it on again gives a new key and a new backup code.
 - **Turn it off**: Settings > *Lock*, with a code.
 
-What it is for: someone who picks up your device cannot open SongPad. What it is not:
-a safe. The songs stay plain files on the card, and the lock's key is in `settings.json`
-beside them. A computer reads them, and so does Picoware's own file manager on the
-device. Taking the `"lock"` entry out of that file removes the lock, which is also the
-way back in if the phone and the backup code are both lost. A code that was shown but
-not used stays good for someone who sets the clock back to its minute, until SongPad has
-been opened again. To protect a song on its way to someone, use a song pack with a song
-key.
+What it is for: someone who picks up your device cannot open SongPad. What it is not,
+by itself: a safe. The songs stay plain files on the card, and the lock's key is in
+`settings.json` beside them. A computer reads them, and so does Picoware's own file
+manager on the device. Taking the `"lock"` entry out of that file removes the lock,
+which is also the way back in if the phone and the backup code are both lost. A code
+that was shown but not used stays good for someone who sets the clock back to its
+minute, until SongPad has been opened again. *Encrypt the card* (below) is what closes
+all of that. To protect a song on its way to someone, use a song pack with a song key.
+
+## Encrypt the card
+
+Settings > *Encrypt the card* keeps the songs on the card encrypted (AES-256), under a
+passphrase that you type each time SongPad opens. The passphrase is stored nowhere: not
+on the card and not in the device. Without it nobody reads the songs, on a computer, in
+Picoware's file manager or any other way.
+
+- **Turn it on**: think up a passphrase of at least 8 characters and type it twice. Its
+  length is what protects the songs: four random words or more are out of reach, a
+  single word or a date is not (the PicoCalc is slow, so guessing is cheap for a fast
+  computer; see [docs/vault.md](docs/vault.md)). Keep it in the app that keeps your
+  other passwords: Apple Passwords and the like can hold it right beside the six-digit
+  code. SongPad then rewrites every file, which takes a while on a full card and shows
+  its progress. If the power goes in the middle, SongPad asks for the passphrase the
+  next time it opens and carries on where it stopped.
+- **Open SongPad**: type the passphrase. The device works on it for about two seconds.
+  With the lock on as well, the six-digit code is asked after it, as a second step.
+- **What is encrypted**: every song with its sections, tabs, old versions and themes,
+  the ideas, the set lists, the song list and the settings (and with the settings the
+  lock's key and the song key).
+- **What is not**: text and ChordPro files you export, song packs and backups made
+  without a song key, WAV files, and what SongPad heard in a WAV (tempo, bars and a
+  waveform). File names and sizes also stay visible: they show how many songs there are,
+  not what they say.
+- **A forgotten passphrase cannot be worked around**, by SongPad or by anyone. Only a
+  backup brings the songs back, so make one (*Packs + backup*), with a song key so that
+  the backup is encrypted too, and keep that key with the passphrase.
+- **Another passphrase**: turn the encryption off, then on again.
+- **Turn it off**: Settings > *Encrypt the card*, O, and the passphrase. Every file is
+  written plain again. *C* on the same screen reads every file and says if one is
+  damaged.
+- **On a computer**: `python3 tools/vault.py list CARD` lists the songs of an encrypted
+  card, `show FILE` prints one file, and `open CARD COPY` makes a plain copy of the whole
+  SongPad folder; `seal COPY NEW` makes an encrypted one from a plain copy. `CARD` is
+  the card or its `picoware/songpad` folder. Each asks for the passphrase and never
+  changes what it reads. The installer and `tools/card.py heal` work on an encrypted
+  card as on any other; only the example songs cannot be added from a computer then
+  (add them in SongPad: Settings > *Add example songs*).
+
+The format is open and written down in [docs/vault.md](docs/vault.md), so a card can
+always be opened with its passphrase, with or without SongPad.
+
+Nothing of this has been timed on a PicoCalc yet: how long the passphrase takes there,
+and how long a full card takes to change over.
 
 ## Settings
 
 Animation (Smooth / Quick / Off), Theme (Classic / Ocean / Ember), Menu sounds, Metronome click,
-Instrument sounds (On / Off), **Packs + backup** and **Lock** (see above), **Add example songs**, and **About**, which shows free memory, how
+Instrument sounds (On / Off), **Packs + backup**, **Lock** and **Encrypt the card** (see above), **Add example songs**, and **About**, which shows free memory, how
 long one screen redraw takes on this device and how long a sound takes to start.
 
 ## Instrument sounds
@@ -283,9 +329,10 @@ songs: edit, transpose or delete them like your own.
   - `scr_wave.py`, `wave_view.py` - the Track screen: its keys and menus, and its picture.
   - `pack.py` - song packs and backups: writes and reads them a piece at a time.
     `take.py` - checks every value in a pack before a song is made of it, and takes in a
-    backup's sets, ideas and settings. `seal.py` - the cryptography: HMAC, HKDF, AES-256
-    in counter mode and the song key, on the firmware's SHA-256 (and its AES, where it
-    has one). `squeeze.py` - packs text as zlib (the firmware can only unpack) and
+    backup's sets, ideas and settings. `seal.py` - the song key and the six-digit codes.
+    `crypt.py` - the cryptography: HMAC, HKDF and AES-256 in counter mode, on the
+    firmware's SHA-256 and AES; `aes_py.py` - AES in plain Python, for firmware without
+    one and for the tools on a computer. `squeeze.py` - packs text as zlib (the firmware can only unpack) and
     unpacks it, 8 KB at a time. `scr_pack.py` - the screen. All of them are loaded only
     while that screen is open.
   - `qr.py` - makes QR codes, of capitals and digits or of any text, any size the standard has.
@@ -294,6 +341,14 @@ songs: edit, transpose or delete them like your own.
   - `lock.py` - the lock's rules: the six-digit codes (RFC 6238), a clock that is a
     minute off or was typed by hand in whatever time zone, the backup code, the waits.
     `scr_lock.py` - its screens: the question at the start, turning it on and off.
+  - `vault.py` - the encrypted card: the passphrase's long sum in small steps (PBKDF2),
+    the card's key, and sealing and opening one file a piece at a time. It tests itself
+    on the device before a file is changed. `convert.py` - changes a whole card over,
+    one file a step, reading each file back before the next. `scr_vault.py` - the
+    screens: the passphrase at the start, turning it on and off, checking the files.
+    `store.py` sends every read and write through it while a card is open.
+  - `mend.py` - checks every section and tab that comes from the card or from a pack
+    before it is used, so that a damaged file costs that file and not the session.
   - `examples.py` - the example songs, loaded only while they are being added
   - `rare.py` - About, adding the examples and the ChordPro export: seldom used, so kept
     out of `app.py`, which the PicoCalc has to hold whole while it loads it
@@ -324,11 +379,12 @@ songs: edit, transpose or delete them like your own.
   So a song holds up to 36 sections and 36 tabs (the app says so when it is full). Songs from
   before version 1.4 keep their files directly in `sections/`, `tabs/` and `history/` and are
   read as they are.
-- Why the small folders: a folder the PicoCalc creates itself is only set up for 6 files by
-  current firmware. A 7th uses up the folder's end mark, the card driver then reads on into
-  old data, and files can go missing. Folders made by a computer have no such limit. So
-  whatever grows inside a song is spread over folders of at most 6 files, and `songs/`,
-  `ideas/` and `exports/`, which hold more, have to be made by a computer.
+- Why the small folders: with Picoware before 2.7.0, a folder the PicoCalc creates itself
+  is only set up for 6 files. A 7th uses up the folder's end mark, the card driver then
+  reads on into old data, and files can go missing. Folders made by a computer have no
+  such limit, and Picoware 2.7.0 (November 2026) fixed it. SongPad still works for the
+  older firmware: whatever grows inside a song is spread over folders of at most 6 files,
+  and `songs/`, `ideas/` and `exports/`, which hold more, are made by a computer.
 - `tools/install-to-sd.sh` copies the app and its sounds to a mounted card and makes those
   three folders (`--examples` also adds the example songs). It never edits or deletes songs.
 - `tools/card.py heal` (run by the installer) copies the song data to `backups/`, checks it,
@@ -337,6 +393,8 @@ songs: edit, transpose or delete them like your own.
 - `tools/songpack.py` reads and makes song packs and backups on a computer, with Python's
   own libraries, and puts a backup together from the text of its QR codes;
   `docs/song-pack.md` describes the format.
+- `tools/vault.py` opens and makes encrypted cards on a computer (see *Encrypt the card*);
+  `docs/vault.md` describes the format.
 - Colors are picked from the 256 the PicoCalc screen can really show (`blades.snap`), so the
   simulator and the device look the same.
 
@@ -392,6 +450,18 @@ songs: edit, transpose or delete them like your own.
   is drawn before the code is right, also when something fails.
 - `tests/scripts/sim.sh lock` - starts locked in the simulator, opens with the code of the
   moment, turns the lock off and shows the code for setting it up.
+- `tests/test_vault.py` holds the encrypted card against Python's own `hashlib` and `hmac`
+  step by step as `docs/vault.md` describes it, changes a card over and back with the
+  power cut at every step and with a card that drops writes, and has `tools/vault.py` and
+  SongPad read each other's cards. `tests/test_gate.py` runs it in the app: nothing is
+  read or drawn before the passphrase is right, the six-digit code comes second, a
+  change-over that was cut short goes on.
+- `tests/test_smoke.py` presses random keys on every screen: on a good card, on a card
+  that drops writes, on cards with damaged files, and all of it again encrypted. SongPad
+  must not stop, and must say so when something was not saved.
+- `tests/scripts/sim.sh vault` - encrypts the example songs in the simulator, opens one,
+  checks the files and turns the encryption off; `vault2` starts on a card that
+  `tools/vault.py` sealed, opens it with the passphrase and edits a line.
 - `tests/test_words.py` checks the word banks, the look-ups, the themes and the rhyme ranking.
 - `tests/scripts/sim.sh words` - rhymes, similar words and themes in the simulator.
 - `tests/scripts/sim.sh sound` - adds the example songs, then strums and plays tabs with the

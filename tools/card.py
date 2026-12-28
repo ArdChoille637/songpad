@@ -11,6 +11,7 @@ are fine. `heal` copies /picoware/songpad to this computer (the copy is kept in
 backups/), checks it, and writes it back so that every folder on the card is one the
 computer made. Nothing is changed unless every check passes.
 """
+import base64
 import filecmp
 import json
 import os
@@ -44,9 +45,13 @@ class Disk:
         os.mkdir(self.p(path))
         return True
 
-    def read(self, path):
-        with open(self.p(path)) as f:
-            return f.read()
+    def size(self, path):
+        return os.path.getsize(self.p(path))
+
+    def read(self, path, mode="r", index=0, count=0):
+        with open(self.p(path), "r" if mode == "r" else "rb") as f:
+            f.seek(index)
+            return f.read(count) if count else f.read()
 
     def write(self, path, data, mode="w"):
         with open(self.p(path), mode) as f:
@@ -93,7 +98,11 @@ def problems(root):
             with open(os.path.join(root, rel), "rb") as f:
                 raw = f.read()
             if rel.endswith(".json"):
-                json.loads(raw.decode())
+                if raw[:4] == b"SPV1":  # encrypted (tools/vault.py): whole base64 is all that shows
+                    if len(base64.b64decode(raw[4:], validate=True)) < 100:
+                        raise ValueError("cut short")
+                else:
+                    json.loads(raw.decode())
         except Exception as e:
             out.append("unreadable %s (%s)" % (rel, type(e).__name__))
     return out
@@ -167,10 +176,21 @@ def heal(card, backups=None):
     return 0
 
 
+def encrypted(st):
+    """Songs written from here would be plain files among encrypted ones, and the song
+    list would be written over: SongPad itself has the passphrase, this has not."""
+    st.need = bool(st.shut()) or isinstance(st.settings().get("vault"), dict)
+    return st.need
+
+
 def examples(card):
     from spad import examples as ex
     from spad.store import Store
-    n = ex.add(Store(Disk(card)))
+    st = Store(Disk(card))
+    if encrypted(st):
+        print("examples: the card is encrypted. Add them in SongPad: Settings > Add example songs")
+        return 2
+    n = ex.add(st)
     print("examples: added %d song%s" % (n, "" if n == 1 else "s") if n
           else "examples: already on the card")
     return 0
@@ -179,6 +199,10 @@ def examples(card):
 def songs(card):
     from spad.store import Store
     st = Store(Disk(card))
+    if encrypted(st):
+        n = len([x for x in st._ls(st.root + "/songs") if "." not in x])
+        print("songs on the card: %d, encrypted (tools/vault.py list shows them, with the passphrase)" % n)
+        return 0
     idx = st.songs()
     print("songs on the card (%d): %s" % (len(idx), ", ".join(e["t"] for e in idx) or "none"))
     missing = [e["t"] for e in idx if not st.load_song(e["id"])]
