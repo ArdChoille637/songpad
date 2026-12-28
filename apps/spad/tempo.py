@@ -158,7 +158,7 @@ class Thinker(Bars):
             return min(n // 2, int(2 * nb * 60 / LO_BPM / hs) + 2)
         top = reach(max(nb, 4) if again else nb)  # (4: it may be tried in fours as well)
         lim = reach(nb)
-        first = int(30 / HI_BPM / hs) - 1
+        first = max(1, int(30 / HI_BPM / hs) - 1)  # (1: a very long track has long hops)
         ac = array("f", bytes(4 * top + 4))
         # Widened hits, so that small timing differences still count as a repeat.
         soft = bytearray(on)

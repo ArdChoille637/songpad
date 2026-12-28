@@ -475,7 +475,7 @@ class Tool(unittest.TestCase):
 
     def test_what_it_refuses(self):
         data = made(self.st, self.sids[:1], KEY)
-        for bad, why in ((data[:-1], "damaged"), (data[:40] + b"x" + data[41:], "damaged"),
+        for bad, why in ((data[:-1], "damaged"), (data[:40] + bytes([data[40] ^ 1]) + data[41:], "damaged"),
                          (b"RIFF" + data[4:], "not a song pack"), (b"", "not a song pack"),
                          (data[:4] + b"\x02" + data[5:], "newer")):
             with self.assertRaises(songpack.Bad) as e:

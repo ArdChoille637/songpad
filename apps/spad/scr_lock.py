@@ -20,6 +20,8 @@ def enter(a):
     a.lk = q = {"gate": a.lk is True, "d": "", "why": "", "t0": None, "wait": 0, "wide": False,
                 "net": None, "code": None}
     if isinstance(have, dict) and have.get("k"):
+        if type(have.get("n")) is not int:  # (the file is on the card, and can be damaged)
+            have["n"] = 0
         q["lock"], q["m"] = have, "code"  # to open SongPad, or (from Settings) to turn it off
         hold(a, lock.wait(have.get("n", 0)))  # (a wait starts again when SongPad does)
     elif q["gate"]:

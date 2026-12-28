@@ -155,7 +155,7 @@ def key(a, b):
         if len(a.taps) >= 2:
             from time import ticks_diff
             avg = ticks_diff(a.taps[-1], a.taps[0]) / (len(a.taps) - 1)
-            a.bpm = max(30, min(260, int(60000 / avg)))
+            a.bpm = max(30, min(260, int(60000 / max(1, avg))))
     elif b == BUTTON_BACK:
         halt(a)
         if a.song and not a.run:

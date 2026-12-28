@@ -77,7 +77,7 @@ class Shell:
         self.draws = []    # (start, end) of every redraw
         self.saves = 0     # autosave looks + settings writes while it should not
         self.cfg = {"click": 1}
-        self.store = self
+        self.store, self.bad = self, False  # (the store's note that a write failed)
         self.clk, self.dt, self.ft, self.gt = None, 0, 125, 30
         self.tidied, self.dwait, self.fresh, self.cfg_late, self.tm = -1, None, False, False, None
         self.dirty, self.msg, self.pop, self.anim, self.song, self.run = False, "", None, None, None, None

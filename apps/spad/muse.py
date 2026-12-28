@@ -37,6 +37,26 @@ def mood(song, chords):
     return max(-1.0, min(1.0, base)), max(0.0, min(1.0, energy))
 
 
+def usable(r):
+    """Is this a study as finish() makes it? It is read from a file on the card, which
+    can be damaged, and three screens count on what is in it."""
+    try:
+        ok = (r["v"] == VERSION and isinstance(r["sig"], str) and len(r["mood"]) == 2
+              and isinstance(r["shape"], dict) and isinstance(r["th"], list))
+        for v in r["mood"]:
+            ok = ok and type(v) in (int, float)
+        for t, p in r["th"]:
+            ok = ok and t in THEMES and type(p) is int and p > 0
+        for k in r["shape"]:
+            letters, lens, sid = r["shape"][k]
+            ok = ok and isinstance(k, str) and isinstance(letters, str) and isinstance(lens, list)
+            for n in lens:
+                ok = ok and type(n) is int
+        return bool(ok)
+    except Exception:
+        return False
+
+
 def mood_name(m):
     b, e = m
     tone = "bright" if b > 0.3 else "dark" if b < -0.3 else "bittersweet"

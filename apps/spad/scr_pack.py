@@ -93,7 +93,8 @@ def write(a, locked, backup=False):
     if backup:
         name, sids = "backup", [e["id"] for e in a.store.songs()]
     else:
-        name = "".join(c if c.isalpha() or c.isdigit() else "_" for c in s["title"])[:24] or s["id"]
+        name = "".join(c if c < "\x7f" and (c.isalpha() or c.isdigit()) else "_"
+                       for c in s["title"])[:24] or s["id"]
         sids = [s["id"]]
     path = "%s/exports/%s.spk" % (a.store.root, name)
     p["path"], p["r"], p["all"], p["t0"] = path, None, backup, a.now()
@@ -205,6 +206,12 @@ def stop(a):
     p["job"] = p["w"] = p["r"] = p["t"] = p["ps"] = None
     p["m"] = "home"
     a.dirty = True
+
+
+def shut(a):
+    """SongPad is closing, or this screen failed (see stop)."""
+    if a.pk:
+        stop(a)
 
 
 def failed(a, e):

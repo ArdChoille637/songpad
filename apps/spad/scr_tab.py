@@ -159,7 +159,8 @@ def tick(a):
 
 
 def tab_set(a, token):
-    tabs.set_cell(a.tab, a.tbar, a.tstep, a.trow, token)
+    # (8 characters for one place on a string: what a song pack keeps as well)
+    tabs.set_cell(a.tab, a.tbar, a.tstep, a.trow, token[:8])
 
 
 def key(a, b):

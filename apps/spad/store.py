@@ -58,7 +58,9 @@ class Store:
         self.st = st
         self.root = root
         self.rescued = False  # a file was unreadable and its history was used instead
-        self._last = {}  # path -> last JSON written (skip identical writes, saves SD wear)
+        self.bad = False      # a write failed: the app says so, and clears this
+        self.lost_cfg = False  # settings.json is there and could not be read
+        self._last = {}  # path -> mark of the last JSON written there (see write_json)
         self._mk(root)
         self._mk(root + "/songs")
         self._mk(root + "/ideas")
@@ -96,16 +98,31 @@ class Store:
         return default
 
     def write_json(self, path, obj):
+        """Write a file - unless it is what was last written there, which spares the
+        card. Only a short mark of each text is kept, and of no more than 24 files:
+        keeping the texts themselves used up memory with every file of a long session."""
         s = _js().dumps(obj)
-        if self._last.get(path) == s:
+        sig = _sig(s)
+        if self._last.get(path) == sig:
             return True
-        ok = bool(self.st.write(path, s))
-        if ok:
-            self._last[path] = s
-        return ok
+        if not self.write_text(path, s):
+            return False
+        if len(self._last) >= 24:
+            self._last = {}
+        self._last[path] = sig
+        return True
 
     def write_text(self, path, text):
-        return bool(self.st.write(path, text))
+        try:
+            ok = bool(self.st.write(path, text))
+        except MemoryError:
+            raise
+        except Exception:
+            ok = False
+        if not ok:
+            self.bad = True
+            self._last.pop(path, None)
+        return ok
 
     def _ls(self, path):
         """Names in a folder, without the "." and ".." the PicoCalc lists as well."""
@@ -131,8 +148,14 @@ class Store:
             else:
                 for f in self._ls(p):
                     self._drop(p + "/" + f)
-                self.st.rmdir(p)
-        self.st.rmdir(d)
+                self._rmdir(p)
+        self._rmdir(d)
+
+    def _rmdir(self, d):
+        try:
+            self.st.rmdir(d)
+        except Exception:
+            pass  # (not empty after all, or the card will not: the rest still goes)
 
     # ---- songs -------------------------------------------------------
     def _sd(self, sid):
@@ -181,10 +204,23 @@ class Store:
 
     # ---- settings + setlists (single files: no folders made on the device) ----
     def settings(self):
+        """The settings, each of the kind the app counts on (people edit this file)."""
         cfg = dict(DEFAULTS)
-        got = self.read_json(self.root + "/settings.json", {})
-        if isinstance(got, dict):
-            cfg.update(got)
+        p = self.root + "/settings.json"
+        got = self.read_json(p)
+        if not isinstance(got, dict):
+            self.lost_cfg = got is not None or bool(self.st.exists(p))
+            return cfg
+        for k in got:
+            v = got[k]
+            if k == "anim":
+                ok = v in ("smooth", "quick", "off")
+            elif k in DEFAULTS:
+                ok = type(v) is int and 0 <= v <= 9
+            else:
+                ok = True  # (the song key and the lock: checked where they are used)
+            if ok:
+                cfg[k] = v
         return cfg
 
     def save_settings(self, cfg):
@@ -194,8 +230,13 @@ class Store:
         got = self.read_json(self.root + "/sets.json", [])
         if not isinstance(got, list):
             return []
-        return [s for s in got if isinstance(s, dict) and isinstance(s.get("name"), str)
-                and isinstance(s.get("songs"), list) and "id" in s]
+        out = []
+        for s in got:
+            if (isinstance(s, dict) and isinstance(s.get("name"), str) and ok_id(s.get("id"))
+                    and isinstance(s.get("songs"), list)):
+                s["songs"] = [x for x in s["songs"] if ok_id(x)]
+                out.append(s)
+        return out
 
     def save_sets(self, sets):
         return self.write_json(self.root + "/sets.json", sets)
@@ -216,10 +257,17 @@ class Store:
                 "tempo": 100, "time": "4/4", "capo": 0, "order": [], "tabs": [],
                 "tags": [], "rev": 1}
         d = self._sd(sid)
-        self._mk(d)
-        self._mk(d + "/sections")
-        self._mk(d + "/tabs")
-        self.write_json(d + "/song.json", song)
+        try:
+            self._mk(d)
+            self._mk(d + "/sections")
+            self._mk(d + "/tabs")
+        except Exception:
+            self.bad = True
+            return None
+        if not self.write_json(d + "/song.json", song):
+            for sub in ("/sections", "/tabs", ""):
+                self._rmdir(d + sub)
+            return None  # (a song that is not on the card is not put on the list)
         idx.append({"id": sid, "t": song["title"]})
         self._save_index(idx)
         return song
@@ -241,10 +289,14 @@ class Store:
             return None
         s["id"] = sid
         for k, v in (("title", "Untitled"), ("key", "C"), ("mode", "major"), ("time", "4/4"),
-                     ("tempo", 100), ("capo", 0), ("tabs", [])):
-            if not isinstance(s.get(k), type(v)):
+                     ("tempo", 100), ("capo", 0), ("tabs", []), ("rev", 1), ("tags", [])):
+            if type(s.get(k)) is not type(v):
                 s[k] = v
+        if s["mode"] != "minor":
+            s["mode"] = "major"
+        s["title"] = s["title"] or "Untitled"
         s["tempo"] = max(30, min(260, s["tempo"]))
+        s["capo"] = max(0, min(12, s["capo"]))
         s["order"] = [x for x in s["order"] if ok_id(x)]
         if "wav" in s and not Store._wav_ok(s["wav"]):
             del s["wav"]
@@ -259,10 +311,16 @@ class Store:
                 return body
         return None
 
+    def _old(self, sid, kind, iid):
+        """A section ("secs") or tab ("tabs") as the newest revision has it."""
+        got = (self._newest(sid) or {}).get(kind)
+        return got.get(iid) if isinstance(got, dict) else None
+
     # What the app worked out about a song (themes, mood, rhyme scheme: see muse.py). Not
     # in song.json, so that working it out does not count as a change to the song.
     def load_muse(self, sid):
-        return self.read_json(self._sd(sid) + "/muse.json")
+        got = self.read_json(self._sd(sid) + "/muse.json")
+        return got if isinstance(got, dict) else None
 
     @staticmethod
     def _wav_ok(w):
@@ -318,7 +376,9 @@ class Store:
     def save_track(self, sid, r, peaks):
         r["n"] = len(peaks)
         p = self._sd(sid) + "/track.bin"
-        return bool(self.st.write(p, _js().dumps(r) + "\n") and self.st.write(p, peaks, "b"))
+        ok = bool(self.st.write(p, _js().dumps(r) + "\n") and self.st.write(p, peaks, "b"))
+        self.bad = self.bad or not ok
+        return ok
 
     def save_song(self, song):
         song["rev"] = song.get("rev", 0) + 1
@@ -331,7 +391,8 @@ class Store:
         return ok
 
     def save_song_quiet(self, song):
-        """Autosave path: same as save_song but only bumps rev when content changed."""
+        """The autosave's way: the song's file only. Its revision number stays, and
+        the song list is not touched (a new title gets there with save_song)."""
         return self.write_json(self._sd(song["id"]) + "/song.json", song)
 
     def delete_song(self, sid):
@@ -345,7 +406,7 @@ class Store:
         self._drop(d + "/song.json")
         self._drop(d + "/muse.json")
         self._drop(d + "/track.bin")
-        self.st.rmdir(d)
+        self._rmdir(d)
         self._save_index([e for e in self.index() if e["id"] != sid])
         sets = self.sets()
         if any(sid in st["songs"] for st in sets):
@@ -359,6 +420,8 @@ class Store:
         if not src:
             return None
         new = self.new_song((src["title"] + " copy")[:40], src.get("key", "C"), src.get("mode", "major"))
+        if not new:
+            return None
         for k in ("tempo", "time", "capo", "tags"):
             if k in src:
                 new[k] = src[k]
@@ -428,9 +491,11 @@ class Store:
         return sec
 
     def load_section(self, song_id, sec_id):
-        s = self.read_json(self._item(song_id, "sections", sec_id))
-        if not isinstance(s, dict) or not isinstance(s.get("lines"), list):
-            s = ((self._newest(song_id) or {}).get("secs") or {}).get(sec_id)
+        """A section, checked (mend.py), or None. A damaged file: as its history has it."""
+        from spad import mend
+        s = mend.section(self.read_json(self._item(song_id, "sections", sec_id)), 2000, 500)
+        if not s:
+            s = mend.section(self._old(song_id, "secs", sec_id), 2000, 500)
             if not s:
                 return None
             self.rescued = True
@@ -465,9 +530,10 @@ class Store:
         return tab
 
     def load_tab(self, song_id, tid):
-        t = self.read_json(self._item(song_id, "tabs", tid))
-        if not isinstance(t, dict) or not isinstance(t.get("bars"), list):
-            t = ((self._newest(song_id) or {}).get("tabs") or {}).get(tid)
+        from spad import mend
+        t = mend.tab(self.read_json(self._item(song_id, "tabs", tid)), 1000, 16)
+        if not t:
+            t = mend.tab(self._old(song_id, "tabs", tid), 1000, 16)
             if not t:
                 return None
             self.rescued = True
@@ -511,8 +577,16 @@ class Store:
     def revisions(self, sid):
         """Newest first: [{'seq','ts','why','ns','nt'}]."""
         got = self.read_json(self._hd(sid) + "/index.json", [])
-        return [e for e in reversed(got if isinstance(got, list) else [])
-                if isinstance(e, dict) and isinstance(e.get("seq"), int)]
+        out = []
+        for e in reversed(got if isinstance(got, list) else []):
+            if isinstance(e, dict) and type(e.get("seq")) is int and 0 < e["seq"] < 1 << 30:
+                for k in ("ts", "ns", "nt"):
+                    if type(e.get(k)) is not int:
+                        e[k] = 0
+                if not isinstance(e.get("why"), str):
+                    e["why"] = "auto"
+                out.append(e)
+        return out
 
     def snapshot(self, song, secs, tabs_by_id, ts=0, why="auto"):
         """Save the whole song as a revision. Returns the seq, or 0 if nothing changed."""
@@ -522,7 +596,8 @@ class Store:
         probe.pop("rev", None)
         sig = _sig(_js().dumps({"song": probe, "secs": secs, "tabs": tabs_by_id}))
         hd = self._hd(sid)
-        idx = self.read_json(hd + "/index.json", [])
+        idx = self.revisions(sid)
+        idx.reverse()  # oldest first, as the file has them
         if idx and idx[-1].get("sig") == sig:
             return 0
         seq = (idx[-1]["seq"] + 1) if idx else 1
@@ -544,45 +619,78 @@ class Store:
 
     def restore(self, song, secs, tabs_by_id, seq, ts=0):
         """Roll the song back to revision `seq`. The current state is snapshotted first."""
+        from spad import mend
         sid = song["id"]
         e = None
-        for x in self.read_json(self._hd(sid) + "/index.json", []):
+        for x in self.revisions(sid):
             if x["seq"] == seq:
                 e = x
         body = self.read_json(self._rev(sid, e)) if e else None
-        if not body or body.get("seq", seq) != seq:
+        if not isinstance(body, dict) or body.get("seq", seq) != seq:
             return None  # gone, or its place in the ring already holds a newer one
+        new = self._checked(body.get("song"), sid)
+        if not new:
+            return None
+        got = {}  # what the revision holds, checked like any other file
+        for kind, clean in (("secs", mend.section), ("tabs", mend.tab)):
+            got[kind] = {}
+            had = body.get(kind)
+            for iid in had if isinstance(had, dict) else ():
+                x = clean(had[iid], 2000, 500) if kind == "secs" else clean(had[iid], 1000, 16)
+                if x and ok_id(iid):
+                    x["id"] = iid
+                    got[kind][iid] = x
         self.snapshot(song, secs, tabs_by_id, ts, "before restore")
-        new = body["song"]
-        # Remove only the files this revision does not have, each by its own name.
-        for cid in set(song["order"]):
-            if cid not in body["secs"]:
-                self._drop(self._item(sid, "sections", cid))
-        for tid in song["tabs"]:
-            if tid not in body["tabs"]:
-                self._drop(self._item(sid, "tabs", tid))
-        self.write_json(self._sd(sid) + "/song.json", new)
-        for s in body["secs"].values():
+        # The song as it was goes on the card first. Only then are the files removed
+        # that this revision does not have, each by its own name.
+        if not self.write_json(self._sd(sid) + "/song.json", new):
+            return None
+        for s in got["secs"].values():
             self._mk_for(sid, "sections", s["id"])
             self.save_section(sid, s)
-        for t in body["tabs"].values():
+        for t in got["tabs"].values():
             self._mk_for(sid, "tabs", t["id"])
             self.save_tab(sid, t)
+        for cid in set(song["order"]):
+            if cid not in got["secs"]:
+                self._drop(self._item(sid, "sections", cid))
+        for tid in song["tabs"]:
+            if tid not in got["tabs"]:
+                self._drop(self._item(sid, "tabs", tid))
         idx = self.index()
         for x in idx:
             if x["id"] == sid and x["t"] != new["title"]:
                 x["t"] = new["title"]
                 self._save_index(idx)
-        return new, body["secs"], body["tabs"]
+        return new, got["secs"], got["tabs"]
 
     # ---- ideas -------------------------------------------------------
     def _idea_file(self, ym):
         return "%s/ideas/ideas-%s.json" % (self.root, ym)
 
+    def _ideas(self, f):
+        """The ideas in one month's file, or None when it cannot be read."""
+        got = self.read_json(f)
+        if not isinstance(got, list):
+            return None
+        return [i for i in got if isinstance(i, dict) and isinstance(i.get("text"), str)
+                and isinstance(i.get("id"), str)]
+
     def add_idea(self, text, ts, ym):
+        return self.add_ideas(ym, [(text, ts)])
+
+    def add_ideas(self, ym, new):
+        """Ideas for one month, [(text, ts)]: one write for all of them."""
         f = self._idea_file(ym)
-        items = self.read_json(f, [])
-        items.append({"id": "i" + _rid(2), "ts": ts, "text": text})
+        items = self._ideas(f)
+        if items is None and self.st.exists(f):
+            # There, and not readable: it is left for a person to mend, and the new
+            # ideas go into a second file for this month.
+            f = self._idea_file(ym + "b")
+            items = self._ideas(f)
+        items = items or []
+        for text, ts in new:
+            items.append({"id": "i" + _rid(2), "ts": ts, "text": text})
         return self.write_json(f, items)
 
     def delete_idea(self, idea_id):
@@ -590,7 +698,7 @@ class Store:
             if not n.startswith("ideas-"):
                 continue
             f = "%s/ideas/%s" % (self.root, n)
-            items = self.read_json(f, [])
+            items = self._ideas(f) or []
             keep = [i for i in items if i.get("id") != idea_id]
             if len(keep) != len(items):
                 self.write_json(f, keep)
@@ -602,5 +710,5 @@ class Store:
         names = sorted(n for n in self._ls(self.root + "/ideas") if n.startswith("ideas-"))
         out = []
         for n in reversed(names):
-            out.extend(reversed(self.read_json("%s/ideas/%s" % (self.root, n), [])))
+            out.extend(reversed(self._ideas("%s/ideas/%s" % (self.root, n)) or []))
         return out

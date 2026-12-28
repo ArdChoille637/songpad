@@ -245,6 +245,17 @@ class Heal(unittest.TestCase):
         self.assertTrue(card.device_made(self.data))
         self.assertFalse(os.path.exists(self.back))
 
+    def test_a_file_someone_named_is_not_taken_for_damage(self):
+        self.fill()
+        os.makedirs(os.path.join(self.data, "exports"), exist_ok=True)
+        for name in ("backup (from my phone).txt", "Amazing_Grace.cho", "it's #1 [live] & more.spk"):
+            with open(os.path.join(self.data, "exports", name), "w") as f:
+                f.write("x")
+        before = self.snapshot()
+        self.assertEqual(card.heal(self.card, self.back), 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(card.device_made(self.data), [])
+
     def test_examples_onto_a_card(self):
         self.assertEqual(card.heal(self.card, self.back), 0)
         self.assertEqual(card.examples(self.card), 0)

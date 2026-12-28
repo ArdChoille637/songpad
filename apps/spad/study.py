@@ -17,7 +17,7 @@ def load(a, fresh=False):
     """The song's saved study. fresh=True: only if the song has not changed since."""
     if a.muse is None and a.song:
         got = a.store.load_muse(a.song["id"])
-        if got and got.get("v") == muse.VERSION:
+        if muse.usable(got):
             a.muse = got
     if fresh and a.muse and a.muse.get("sig") != muse.signature(a.song, a.secs):
         a.muse = None

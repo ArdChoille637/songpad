@@ -266,7 +266,13 @@ def unsqueeze(src, most=4 << 20):
                 win[wp] = c
                 wp = (wp + 1) & mask
                 out.append(c)
-            total += n
+                total += 1
+                if len(out) >= 1024:  # (handed on in pieces here too: a block is up to 64 KB)
+                    if total > most:
+                        raise ValueError("too big")
+                    a, b = adler(out, a, b)
+                    yield bytes(out)
+                    out = bytearray()
         elif kind == 3:
             raise ValueError("bad block")
         else:

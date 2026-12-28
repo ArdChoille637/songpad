@@ -2,26 +2,11 @@
 # of them. Nothing in a pack is trusted: every field is checked and cut to size, a
 # song is always added as a new one, under names that are made here, and only once
 # all of it has been read. Pure logic, tested on a computer.
-from spad import tabs
-from spad.fmt import SECTION_TYPES
+from spad import mend
+from spad.mend import text, whole
 from spad.pack import BadPack, WAV_KEYS
 from spad.store import _rid, ok_id, FULL, Store
 from spad.ui import KEYS, SIGS
-
-CELLS = "-xoXOgfd@#"     # what a step of a drum tab can hold
-FRETS = "0123456789hp/\\br~x"
-
-
-# ---- what a pack may hold ------------------------------------------------------------
-def text(v, most, default=""):
-    """A string without control characters, no longer than `most`."""
-    if not isinstance(v, str):
-        return default
-    return "".join(c for c in v if c >= " " and c != "\x7f")[:most] or default
-
-
-def whole(v, lo, hi, default):
-    return v if type(v) is int and lo <= v <= hi else default
 
 
 def ids(v, most):
@@ -53,69 +38,11 @@ def clean_song(o):
 
 
 def clean_section(o):
-    if not isinstance(o, dict) or not ok_id(o.get("id")) or not isinstance(o.get("lines"), list):
-        return None
-    lines = []
-    for ln in o["lines"][:200]:
-        if not isinstance(ln, dict):
-            continue
-        t, cs = text(ln.get("t"), 200), []
-        for c in ln.get("c") if isinstance(ln.get("c"), list) else ():
-            if (isinstance(c, list) and len(c) == 2 and type(c[0]) is int and 0 <= c[0] <= 200
-                    and isinstance(c[1], str) and len(c[1]) <= 12 and text(c[1], 12)
-                    and len(cs) < 40):
-                cs.append([c[0], text(c[1], 12)])
-        cs.sort()
-        lines.append({"t": t, "c": cs})
-    typ = o.get("type") if o.get("type") in SECTION_TYPES else "verse"
-    return {"id": o["id"], "type": typ, "lines": lines or [{"t": "", "c": []}],
-            "label": text(o.get("label"), 40, typ[:1].upper() + typ[1:])}
+    return mend.section(o) if isinstance(o, dict) and ok_id(o.get("id")) else None
 
 
 def clean_tab(o):
-    if not isinstance(o, dict) or not ok_id(o.get("id")) or not isinstance(o.get("bars"), list):
-        return None
-    inst, steps = o.get("inst"), whole(o.get("steps"), 1, 32, 0)
-    if not steps or inst not in ("guitar", "bass", "drums"):
-        return None
-    t = {"id": o["id"], "inst": inst, "steps": steps, "bars": [],
-         "name": text(o.get("name"), 30, inst[:1].upper() + inst[1:])}
-    if inst == "drums":
-        rows = []
-        for r in o.get("rows") if isinstance(o.get("rows"), list) else ():
-            if r in tabs.DRUM_ROWS and r not in rows:
-                rows.append(r)
-        if not rows:
-            return None
-        t["rows"] = rows
-    else:
-        tun = tabs.BASS if inst == "bass" else tabs.GUITAR
-        t["strings"], t["tuning"] = len(tun), list(tun)
-    for b in o["bars"][:100]:
-        if not isinstance(b, dict):
-            return None
-        if inst == "drums":
-            bar = {}
-            for r in t["rows"]:
-                v = b.get(r)
-                ok = isinstance(v, str) and len(v) == steps
-                for c in v if ok else ():
-                    ok = ok and c in CELLS
-                bar[r] = v if ok else "-" * steps
-        else:
-            notes = []
-            for x in b.get("n") if isinstance(b.get("n"), list) else ():
-                ok = (isinstance(x, list) and len(x) == 3 and type(x[0]) is int and type(x[1]) is int
-                      and 0 <= x[0] < steps and 0 <= x[1] < t["strings"]
-                      and isinstance(x[2], str) and 0 < len(x[2]) <= 8 and len(notes) < 200)
-                for c in x[2] if ok else ():
-                    ok = ok and c in FRETS
-                if ok and max(tabs.frets(x[2]) or [0]) <= 36:
-                    notes.append([x[0], x[1], x[2]])
-            notes.sort()
-            bar = {"n": notes}
-        t["bars"].append(bar)
-    return t
+    return mend.tab(o) if isinstance(o, dict) and ok_id(o.get("id")) else None
 
 
 # ---- taking songs in -----------------------------------------------------------------
@@ -128,6 +55,7 @@ class Taker:
     def __init__(self, store):
         self.store, self.made, self.cur, self.kind = store, [], None, None
         self.ids, self.sets, self.ideas, self.cfg = {}, 0, 0, None
+        self.month = None  # ideas of one month that are still to be written: (month, [(text, ts)])
 
     def add(self, o):
         if self.kind is None:
@@ -135,11 +63,11 @@ class Taker:
                 raise BadPack("This pack is from a newer SongPad")
             self.kind = o.get("kind") or "songs"
         elif "song" in o:
-            self.end()
+            self.song_end()
             s = clean_song(o["song"])
             self.cur = (s, {}, {}, o["song"].get("id"), o["song"].get("pin")) if s else None
         elif self.kind == "backup" and ("set" in o or "idea" in o or "settings" in o):
-            self.end()
+            self.song_end()
             self.other(o)
         elif self.cur:
             for kind, clean, into in (("section", clean_section, self.cur[1]),
@@ -149,12 +77,25 @@ class Taker:
                     if got:
                         into[got["id"]] = got
 
+    def flush(self):
+        """Write the ideas that are waiting."""
+        m, self.month = self.month, None
+        if m and not self.store.add_ideas(m[0], m[1]):
+            raise OSError("the card stopped writing")
+
     def end(self):
+        """The pack is over: its last song, and the ideas that are still waiting."""
+        self.song_end()
+        self.flush()
+
+    def song_end(self):
         if not self.cur:
             return
         (s, secs, tbs, old, pin), self.cur = self.cur, None
         st = self.store
         new = st.new_song(s["title"], s["key"], s["mode"])
+        if not new:
+            raise OSError("the card stopped writing")
         try:
             for k in ("tempo", "time", "capo", "tags"):
                 new[k] = s[k]
@@ -207,8 +148,12 @@ class Taker:
             for c in (ym[:4] + ym[5:]) if ok else ():
                 ok = ok and c in "0123456789"
             if ok and words:
-                if not st.add_idea(words, whole(x.get("ts"), 0, 1 << 40, 0), ym):
-                    raise OSError("the card stopped writing")
+                # (kept until the month is over: a write for every idea would write the
+                # month's file as many times as it has ideas)
+                if self.month and (self.month[0] != ym or len(self.month[1]) >= 50):
+                    self.flush()
+                self.month = self.month or (ym, [])
+                self.month[1].append((words, whole(x.get("ts"), 0, 1 << 40, 0)))
                 self.ideas += 1
         x = o.get("settings")
         if isinstance(x, dict):

@@ -16,7 +16,7 @@
 # the clock back to its minute, until SongPad was next opened. Pure logic.
 import hashlib
 from spad import seal
-from spad.armor import B32, b32e, b32d
+from spad.armor import b32e, b32d
 
 EARLY = 1767225600  # 2026-01-01 00:00 UTC: a clock that reads less was never set
 TRIES = 5           # wrong codes before there is a wait
@@ -49,7 +49,10 @@ def match(lk, code, clock, zone=0, wide=False):
     typed for, so every zone there is counts (UTC-12 to UTC+14, in quarter hours)."""
     if len(code) != 6:
         return 0
-    key, last = b32d(lk["k"]), lk.get("t", 0)
+    try:
+        key, last = b32d(lk["k"]), int(lk.get("t", 0))
+    except Exception:
+        return 0  # (a lock that is damaged in its file opens with no code)
     base = int(clock) // 30 if wide else (int(clock) - zone) // 30
     for z in (range(-56, 49) if wide else (0,)):
         for d in (0, -1, 1, -2, 2):
@@ -63,7 +66,7 @@ def backup_ok(lk, text):
     """Is this the backup code? (Typed with dashes, small letters, 0 1 8 for O I B.)"""
     k = "".join(c for c in str(text).upper() if c not in " -\t\r\n")
     k = k.replace("0", "O").replace("1", "I").replace("8", "B")
-    return len(k) == 10 and _hash(lk.get("s", ""), k) == lk.get("b")
+    return len(k) == 10 and _hash(str(lk.get("s", "")), k) == lk.get("b")
 
 
 def wait(n):

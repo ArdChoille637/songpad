@@ -122,6 +122,8 @@ class Reader:
         h = bytes(read(0, HEAD)) if size >= HEAD + TAG else b""
         if h[:4] != MAGIC:
             raise BadPack("This is not a song pack")
+        if len(h) < HEAD:
+            raise BadPack("The file cannot be read")
         if h[4] > 1:
             raise BadPack("This pack is from a newer SongPad")
         self.read, self.size, self.pct = read, size, 0

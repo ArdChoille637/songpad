@@ -129,6 +129,8 @@ def add(store):
         if title in have:
             continue
         song = store.new_song(title, key, mode)
+        if not song:
+            break  # (the card does not take it: the app says so)
         song["tempo"] = tempo
         song["time"] = sig
         ids = []

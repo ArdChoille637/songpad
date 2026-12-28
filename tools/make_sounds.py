@@ -22,7 +22,7 @@ import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "apps"))
-from spad import shapes, tabs, theory  # noqa: E402  (the same tables the app uses)
+from spad import shapes, theory  # noqa: E402  (the same tables the app uses)
 
 RATE = 22050
 OUT = os.path.join(HERE, "..", "apps", "spad", "snd")

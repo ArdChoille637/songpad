@@ -22,7 +22,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "apps"))
 DATA = "picoware/songpad"
-SAFE = re.compile(r"^[A-Za-z0-9._ -]+$")
+# A name a person or SongPad could have given a file: plain letters, digits and the
+# punctuation a FAT card allows. Anything else is taken for the damage an overfull
+# folder leaves behind.
+SAFE = re.compile(r"^[A-Za-z0-9 !#$%&'()+,.;=@\[\]^_`{}~-]+$")
 Y2K = 946684800  # the PicoCalc has no clock: what it creates is dated long before this
 
 

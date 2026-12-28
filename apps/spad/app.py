@@ -9,13 +9,18 @@ from spad import theory, tabs, fmt
 from spad import blades as bl
 from spad import look
 from spad.store import Store
-from spad.ui import V, FG, YELLOW, F_HINT, F_BODY, F_BIG, SELECT, KEYS, SIGS, VERSION, SND
+from spad.ui import V, FG, BG, YELLOW, F_HINT, F_BODY, F_BIG, SELECT, KEYS, SIGS, SND
 
 
 class App:
     def __init__(self, vm):
         self.vm = vm
         self.d = vm.draw
+        try:  # Picoware's light mode clears the screen to white, and SongPad draws on black
+            self.bg0 = self.d.background
+            self.d.background = BG
+        except Exception:
+            self.bg0 = None
         self.W = self.d.size.x
         self.H = self.d.size.y
         # Fonts: body text uses the 7x12 face, menus/titles the 11x16 face,
@@ -69,7 +74,6 @@ class App:
         self.ask_prev = None  # a lyric line is being typed: the line above it ("" = none)
         self.ask_new = False  # a text prompt was opened this tick and is not drawn yet
         self.edited = False
-        self.last_flush = 0
         self.last_snap = 0
         self.revs = []
         self.run = None      # playing through a set: {"ids": [...], "i": 0, "name": "..."}
@@ -123,6 +127,8 @@ class App:
             self.start_anim("intro")
         elif not self.go("lock", False):
             raise OSError("lock")
+        if self.store.lost_cfg:
+            self.msg = "Settings unreadable: defaults used"
 
     # ---------------------------------------------------------- drawing
     def metrics(self, size):
@@ -532,18 +538,17 @@ class App:
                 ok = self.store.save_tab(self.song["id"], self.tab) and ok
             if not (self.store.save_song_quiet(self.song) and ok):
                 self.edited = True  # still to be saved: autosave tries again shortly
-                self.edit_at = self.now()
-                self.flash("NOT SAVED - check the SD card")
+                self.edit_at = self.now()  # (tick says NOT SAVED: the store noted it)
                 return
-            if snap:
+            self.edited = False
+            if snap:  # the revision comes last: if it fails, what was typed is saved
+                self.last_snap = self.now()
                 tbs = self.store.load_tabs(self.song)
                 if self.tab is not None:
                     tbs[self.tab["id"]] = self.tab
-                if self.store.snapshot(self.song, self.secs, tbs, self.wall(), why):
-                    self.last_snap = self.now()
-            self.edited = False
-            self.last_flush = self.now()
+                self.store.snapshot(self.song, self.secs, tbs, self.wall(), why)
         except Exception as e:
+            self.edit_at = self.now()  # (not again at every tick)
             self.flash("Autosave failed: " + str(e)[:24])
 
     def autosave_tick(self):
@@ -575,6 +580,9 @@ class App:
         b = self.vm.button
         self.fresh = False
         self.awake(b)
+        if self.store.bad:  # a write to the card failed since the last tick
+            self.store.bad = False
+            self.flash("NOT SAVED - check the SD card")
         # (writing to the card takes long: not while a timed run is on)
         if self.song and self.clk is None and self.mode in ("lines", "tab", "blades"):
             self.autosave_tick()
@@ -1078,7 +1086,7 @@ class App:
                 self.flash("Checkpoint saved")
             else:
                 seq = self.revs[i - 1]["seq"]
-                self.ask_confirm("Restore #%d?" % seq, lambda: self.do_restore(seq))
+                self.ask_confirm("Restore #%d?" % seq, lambda: self.rare("restore", seq))
         elif bid == "setup":
             self.setup_change(self.SETUP[i])
 
@@ -1094,8 +1102,8 @@ class App:
                     ("Rename", lambda: self.ask("Song title", t,
                                                 lambda x: self.rename_song(sid, x), 40)),
                     ("Unpin" if pin else "Pin to top", lambda: self.pin_song(sid, not pin)),
-                    ("Duplicate", lambda: self.dup_song(sid)),
-                    ("Add to a set", lambda: self.add_to_set(sid)),
+                    ("Duplicate", lambda: self.rare("copy", sid)),
+                    ("Add to a set", lambda: self.rare("to_set", sid)),
                     ("Delete", lambda: self.ask_confirm("Delete %s?" % t[:16],
                                                         lambda: self.del_song(sid)))]
         if bid == "sets":
@@ -1117,23 +1125,24 @@ class App:
         if bid == "tabs":
             return [("Edit", lambda: self.edit_tab(k)),
                     ("Play", lambda: self.edit_tab(k, True)),
-                    ("Rename", lambda: self.rename_tab(k)),
+                    ("Rename", lambda: self.rare("tab_name", k)),
                     ("Delete", lambda: self.ask_confirm("Delete tab?", lambda: self.del_tab(k)))]
         if bid == "ideas":
             return [("View", lambda: self.show_idea(k)),
-                    ("Start a song from it", lambda: self.idea_to_song(k)),
+                    ("Start a song from it", lambda: self.rare("idea_song", k)),
                     ("Delete", lambda: self.ask_confirm("Delete this idea?",
                                                         lambda: self.del_idea(k)))]
         if bid == "history":
             seq = self.revs[k]["seq"]
             return [("Restore", lambda: self.ask_confirm("Restore #%d?" % seq,
-                                                         lambda: self.do_restore(seq)))]
+                                                         lambda: self.rare("restore", seq)))]
         return None
 
     # ---- songs + ideas
     def made_song(self, t):
         s = self.store.new_song(t.strip() or "Untitled")
-        self.open_song(s["id"])
+        if s:
+            self.open_song(s["id"])
 
     def rename_song(self, sid, t):
         s = self.store.load_song(sid)
@@ -1155,26 +1164,6 @@ class App:
             if e["id"] == sid:
                 self.bsel_set(i + 1)
         self.flash("Pinned to the top" if on else "Unpinned")
-
-    def dup_song(self, sid):
-        new = self.store.duplicate_song(sid)
-        if new:
-            self.bsel_set(len(self.store.index()))
-            self.flash("Copied as " + new["title"][:20])
-        else:
-            self.flash("Could not copy song")
-
-    def idea_to_song(self, k):
-        ideas = self.store.list_ideas()
-        if k >= len(ideas):
-            return
-        text = ideas[k]["text"]
-        s = self.store.new_song(text[:30])
-        sec = self.store.new_section(s, "verse")
-        sec["lines"][0]["t"] = text[:80]
-        self.store.save_section(s["id"], sec)
-        self.store.save_song(s)
-        self.open_song(s["id"])
 
     def del_idea(self, k):
         ideas = self.store.list_ideas()
@@ -1224,26 +1213,6 @@ class App:
         sets = self.store.sets()
         if k < len(sets):
             self.start_run(sets[k], start)
-
-    def add_to_set(self, sid):
-        opts = []
-        for i, st in enumerate(self.store.sets()):
-            opts.append((st["name"], lambda i=i: self.put_in_set(i, sid)))
-        opts.append(("+ New set", lambda: self.ask(
-            "Set name", "", lambda t: self.put_in_set(-1, sid, t), 30)))
-        self.popup("Add to which set?", opts)
-
-    def put_in_set(self, k, sid, new_name=None):
-        if new_name is not None:
-            self.store.new_set(new_name.strip() or "Set")
-        sets = self.store.sets()
-        st = sets[k]
-        if sid in st["songs"]:
-            self.flash("Already in " + st["name"][:18])
-            return
-        st["songs"].append(sid)
-        self.store.save_sets(sets)
-        self.flash("Added to " + st["name"][:20])
 
     # Playing a set: its songs open one after another as read-only charts.
     def start_run(self, st, i=0):
@@ -1311,7 +1280,7 @@ class App:
                             (self.W - 44) // self.cw - 5)
             self.popup("Song stats", [(r, None) for r in rows])
         elif f == "toset":
-            self.add_to_set(s["id"])
+            self.rare("to_set", s["id"])
         elif f == "export":
             self.popup("Export", [("ChordPro and text files", lambda: self.rare("export")),
                                   ("Song pack: for a co-writer", lambda: self.packs("out"))])
@@ -1348,12 +1317,12 @@ class App:
         self.pk = {"do": do}
         self.go("pack")
 
-    def rare(self, name):
+    def rare(self, name, *args):
         """What is seldom asked for is in rare.py, loaded for the moment it runs."""
         import sys
         try:
             from spad import rare
-            getattr(rare, name)(self)
+            getattr(rare, name)(self, *args)
         finally:
             sys.modules.pop("spad.rare", None)
             try:
@@ -1415,9 +1384,8 @@ class App:
 
     def add_section(self):
         order = self.song["order"]
-        typ = "verse" if not order else (
-            "chorus" if self.secs[order[-1]]["type"] == "verse" else "verse")
-        sc = self.store.new_section(self.song, typ)
+        last = self.secs.get(order[-1]) if order else None
+        sc = self.store.new_section(self.song, "chorus" if last and last["type"] == "verse" else "verse")
         if not sc:
             self.flash("Song is full: %d sections" % len(self.secs))
             return
@@ -1430,9 +1398,13 @@ class App:
         if self.sec:
             self.line = self.col = 0
             self.go("lines")
+        else:
+            self.flash("This section cannot be read")
 
     def cycle_type(self, k):
-        sc = self.secs[self.song["order"][k]]
+        sc = self.secs.get(self.song["order"][k])
+        if not sc:
+            return
         ts = fmt.SECTION_TYPES
         sc["type"] = ts[(ts.index(sc["type"]) + 1) % len(ts)]
         sc["label"] = sc["type"][:1].upper() + sc["type"][1:]
@@ -1455,11 +1427,11 @@ class App:
         order = self.song["order"]
         sid = order.pop(k)
         self.sec = None
+        self.save_song()  # first the song without it, then its file goes
         if sid not in order:
             self.store.delete_section(self.song, sid)
             self.secs.pop(sid, None)
         self.bsel_set(max(0, min(k + 1, len(order))))
-        self.save_song()
 
     # ================================================================ CHART
     def chart_rows(self, width=None):
@@ -1510,24 +1482,12 @@ class App:
         else:
             self.flash("Could not open tab")
 
-    def rename_tab(self, k):
-        sid, tid = self.song["id"], self.song["tabs"][k]
-        t = self.store.load_tab(sid, tid)
-        if not t:
-            return
-
-        def ren(name):
-            if name.strip():
-                t["name"] = name.strip()
-                self.store.save_tab(sid, t)
-                self.tab = None  # drop the editor's older copy so autosave cannot undo this
-        self.ask("Tab name", t.get("name", ""), ren, 24)
-
     def del_tab(self, k):
         self.tab = None
-        self.store.delete_tab(self.song, self.song["tabs"][k])
+        tid = self.song["tabs"].pop(k)
+        self.save_song()  # first the song without it, then its file goes
+        self.store.delete_tab(self.song, tid)
         self.bsel_set(max(0, min(k + 1, len(self.song["tabs"]))))
-        self.save_song()
 
     # ================================================================ HISTORY
     def rev_label(self, r):
@@ -1539,17 +1499,3 @@ class App:
         else:
             when = "no clock"
         return "#%d %s %s %dsec/%dtab" % (r["seq"], when, r.get("why", "")[:12], r.get("ns", 0), r.get("nt", 0))
-
-    def do_restore(self, seq):
-        tbs = self.store.load_tabs(self.song)
-        got = self.store.restore(self.song, self.secs, tbs, seq, self.wall())
-        if not got:
-            self.flash("Revision missing")
-            return
-        self.song, self.secs = got[0], got[1]
-        self.sec = self.tab = None
-        self.edited = False
-        self.revs = self.store.revisions(self.song["id"])
-        self.icache = {}
-        self.bsel_set(1 if self.revs else 0)
-        self.flash("Restored #%d (undo = newest)" % seq)

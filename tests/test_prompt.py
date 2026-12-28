@@ -40,6 +40,7 @@ def _draw_prompt(a):
     a.prompts += 1
 
 
+REAL_PROMPT = look.prompt   # (test_smoke puts it back for its own run)
 look.prompt = _draw_prompt  # what it looks like is for the simulator walkthroughs
 
 ENTER, BACK = buttons.BUTTON_CENTER, buttons.BUTTON_BACK

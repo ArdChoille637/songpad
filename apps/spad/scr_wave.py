@@ -100,12 +100,9 @@ def picked(a, name):
 
 def choose(a, path, quick):
     old = a.song.get("wav") or {}
+    # (what the song had until now: it comes back if the listening is given up or fails)
+    a.wv["was"] = dict(old) if old else None
     if old.get("p") != path:
-        if old.get("l"):  # the louder copy of the file it was
-            try:
-                a.vm.storage.remove(old["l"])
-            except Exception:
-                pass
         old = {"p": path, "r": 1}
     old["q"] = quick
     for k in ("h", "s", "n", "x", "l"):  # corrections made to what was heard before
@@ -134,7 +131,7 @@ def listen(a, path, quick, most=0):
         info = wave.parse(read, size)
         # where the file itself says that its tempo or time signature changes
         cuts = () if a.song["wav"].get("k") else wave.marks(read, size, info[0])
-        f = st.file_open(path)
+        w["f"] = f = st.file_open(path)  # (kept at once: drop_file closes it, come what may)
         while True:
             try:
                 w["l"] = hear.Listener(lambda buf: st.file_readinto(f, buf),
@@ -146,21 +143,33 @@ def listen(a, path, quick, most=0):
                 gc.collect()
                 if most < 4000:
                     raise
-        w["f"], w["pct"], w["m"], w["path"] = f, -1, "scan", path
+        w["pct"], w["m"], w["path"] = -1, "scan", path
         w["most"], w["since"] = most, a.now()
     except wave.BadWav as e:
-        fail(a, str(e))
+        fail(a, str(e), path)
     except Exception as e:
         print("[SongPad] track:", type(e).__name__, e)
-        fail(a, "Not enough memory" if isinstance(e, MemoryError) else "Could not read that file")
+        fail(a, "Not enough memory" if isinstance(e, MemoryError) else "Could not read that file", path)
     a.dirty = True
 
 
-def fail(a, text):
-    d = a.song["wav"]["p"]
-    a.song.pop("wav", None)
+def undo(a):
+    """Listening was given up, or it failed: the file is closed, and the song's track
+    is the one it had before, with its bars and its tapped lines. (Opened from the song,
+    with nothing chosen anew, the track stays as it is and is listened to next time.)"""
+    w = a.wv
     drop_file(a)
-    browse(a, d[:d.rfind("/")] or "/")
+    if "was" in w:
+        was = w.pop("was")
+        if was:
+            a.song["wav"] = was
+        else:
+            a.song.pop("wav", None)
+
+
+def fail(a, text, path):
+    undo(a)
+    browse(a, path[:path.rfind("/")] or "/")
     a.flash(text)
 
 
@@ -200,12 +209,19 @@ def scan_tick(a):
             drop_file(a)
             listen(a, w["path"], a.song["wav"].get("q", 0), w["most"] // 2)
             return
-        fail(a, "Not enough memory" if isinstance(e, MemoryError) else "Could not read that file")
+        fail(a, "Not enough memory" if isinstance(e, MemoryError) else "Could not read that file",
+             w["path"])
         return
     if done:
         w["r"], w["pk"] = ln.result, ln.peaks
         w["r"]["p"] = w["path"]
         drop_file(a)
+        was = w.pop("was", None)
+        if was and was.get("l") and was["p"] != w["path"]:
+            try:  # the louder copy of the file this song had before
+                a.vm.storage.remove(was["l"])
+            except Exception:
+                pass
         if not a.store.save_track(a.song["id"], w["r"], w["pk"]):
             a.flash("Could not save what was heard")
         elif not w["r"]["ev"]:
@@ -409,7 +425,7 @@ def tapped(a):
     w = a.wv
     g, t = w["g"], w["tap"]
     ms = g.at(int(g.beat(a.since(w["t0"])) * 4 + 0.5) / 4)
-    if len(t) < len(w["p"].rows) and (not t or ms > t[-1]):
+    if len(t) < min(len(w["p"].rows), 1999) and (not t or ms > t[-1]):  # (what a song keeps)
         t.append(int(ms))
         w["p"].marks = t
         w["p"].kept = {}
@@ -446,6 +462,9 @@ def bars(a):
     def split():
         if beat <= t[k][0] + t[k][2]:
             a.flash("A part starts on this bar already")
+            return
+        if len(t) >= 32:  # (what a song keeps)
+            a.flash("A track has 32 parts at most")
             return
         t.insert(k + 1, [beat, t[k][1], 0])
         change(a, x=t)
@@ -532,8 +551,7 @@ def key(a, b):
         return
     if w["m"] == "scan":
         if b == BUTTON_BACK:
-            drop_file(a)
-            a.song.pop("wav", None)
+            undo(a)
             leave(a)
         return
     if w["m"] == "copy":
@@ -577,6 +595,19 @@ def key(a, b):
         a.flash("Lyrics start at bar %d" % (bar + 1))
     elif b == BUTTON_O:
         options(a)
+
+
+def shut(a):
+    """SongPad is closing, or this screen failed: nothing stays open on the card, and
+    no half of a louder copy stays on it."""
+    w = a.wv
+    if w:
+        if w["m"] == "copy":
+            end_copy(a, False)
+        if w["m"] == "scan":
+            undo(a)
+        drop_file(a)
+        a.wv = None
 
 
 def leave(a):
