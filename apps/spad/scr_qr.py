@@ -90,24 +90,10 @@ def draw(a):
             q["k"] = 0
             a.flash("Not enough memory" if isinstance(e, MemoryError) else "Could not make that code")
             return
-    n, stride, rows = q["code"]
-    px = SIZES[q["i"]][1]
+    n, px = q["code"][0], SIZES[q["i"]][1]
     x0, y0 = (a.W - n * px) // 2, (a.H - 12 - n * px) // 2
     d.fill_rectangle(V(0, 0), V(a.W, a.H), FG)
-    fill = d.fill_rectangle
-    for y in range(n):
-        base, x = y * stride, 0
-        while x < n:
-            if not rows[base + (x >> 3)] >> (x & 7):  # nothing dark in the rest of this byte
-                x = (x | 7) + 1
-                continue
-            if not (rows[base + (x >> 3)] >> (x & 7)) & 1:
-                x += 1
-                continue
-            s = x
-            while x < n and (rows[base + (x >> 3)] >> (x & 7)) & 1:
-                x += 1
-            fill(V(x0 + s * px, y0 + y * px), V((x - s) * px, px), BG)
+    qr.paint(d.fill_rectangle, V, q["code"], px, x0, y0, BG)
     note(a, "%d of %d    Enter next   Back" % (q["k"], q["n"]))
     d.swap()
     a.dirty = False

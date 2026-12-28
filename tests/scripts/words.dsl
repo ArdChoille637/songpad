@@ -8,7 +8,7 @@ text:river  SAVE
 down*3  right  left  t  down  enter  r  back
 left*3
 # -- the example songs, then the Truck-song way of working: a new song
-right*4  down*6  enter  wait:10
+right*4  down*7  enter  wait:10
 left*4
 # -- Wayfaring Stranger: its themes, read behind the progress bar, then read again
 up  enter

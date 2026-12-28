@@ -2,7 +2,8 @@
 # that needs: capital letters, digits and " $%*+-./:" (the "alphanumeric" kind, which
 # packs 2 characters into 11 bits), the lowest error correction (a screen has no dirt
 # or tears; density is what matters), and one fixed mask, which is as good as any for
-# text that looks random. Pure logic: the tests compare every square with a reference.
+# text that looks random. Any other text (the lock's set-up link) goes in as bytes.
+# Pure logic: the tests compare every square with a reference.
 ALNUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
 # for versions 1 to 40 at level L: check bytes per block, and how many blocks
 _EC = b"\x07\x0a\x0f\x14\x1a\x12\x14\x18\x1e\x12\x14\x18\x1a\x1e\x16\x18\x1c\x1e\x1c\x1c" \
@@ -49,12 +50,28 @@ def _aligns(v):
     return [6] + [size(v) - 7 - i * step for i in range(a - 2, -1, -1)]
 
 
-def _codewords(text, v):
-    """The text as data bytes: what kind, how long, 11 bits for 2 characters, padding."""
-    if len(text) > capacity(v):
+def _codewords(text, v, raw=False):
+    """The text as data bytes: what kind, how long, 11 bits for 2 characters (or, raw,
+    8 bits for each byte), padding."""
+    out = bytearray()
+    if raw:
+        text = text.encode()
+        cb = 8 if v < 10 else 16
+        if len(text) > (data_bytes(v) * 8 - 4 - cb) // 8:
+            raise ValueError("too long for this code")
+        acc, n = (4 << cb) | len(text), 4 + cb  # 0100 = bytes
+        for b in text:
+            acc, n = (acc << 8) | b, n + 8
+            while n >= 8:
+                n -= 8
+                out.append((acc >> n) & 255)
+            acc &= (1 << n) - 1
+        text = ""
+    elif len(text) > capacity(v):
         raise ValueError("too long for this code")
-    out, acc, n = bytearray(), 2, 4  # 0010 = alphanumeric
-    acc, n = (acc << _count_bits(v)) | len(text), n + _count_bits(v)
+    else:
+        acc, n = 2, 4  # 0010 = alphanumeric
+        acc, n = (acc << _count_bits(v)) | len(text), n + _count_bits(v)
     find = ALNUM.find
     for i in range(0, len(text) - 1, 2):
         a, b = find(text[i]), find(text[i + 1])
@@ -154,9 +171,10 @@ def _all_codewords(data, v):
     return out
 
 
-def make(text, v):
+def make(text, v, raw=False):
     """The code of version v for `text`: (n, stride, rows). It is n squares wide and
-    high; square (x, y) is dark when rows[y * stride + (x >> 3)] has bit (x & 7) set."""
+    high; square (x, y) is dark when rows[y * stride + (x >> 3)] has bit (x & 7) set.
+    raw: the text goes in as bytes, whatever its characters."""
     n = size(v)
     stride = (n + 7) >> 3
     m, f = bytearray(n * stride), bytearray(n * stride)  # dark squares; squares with a set job
@@ -218,7 +236,7 @@ def make(text, v):
             put(n - 11 + i % 3, i // 3, b)
             put(i // 3, n - 11 + i % 3, b)
     # the bytes, in a zigzag of two columns from the bottom right corner
-    cw = _all_codewords(_codewords(text, v), v)
+    cw = _all_codewords(_codewords(text, v, raw), v)
     k, nbits, right = 0, len(cw) * 8, n - 1
     while right >= 1:
         if right == 6:
@@ -236,3 +254,22 @@ def make(text, v):
                         m[i] |= bit
         right -= 2
     return n, stride, m
+
+
+def paint(fill, V, code, px, x0, y0, col):
+    """Draws a code that make() gave, px pixels to a square, its corner at (x0, y0):
+    every run of dark squares in a row is one fill(V(x, y), V(w, h), col)."""
+    n, stride, rows = code
+    for y in range(n):
+        base, x = y * stride, 0
+        while x < n:
+            if not rows[base + (x >> 3)] >> (x & 7):  # nothing dark in the rest of this byte
+                x = (x | 7) + 1
+                continue
+            if not (rows[base + (x >> 3)] >> (x & 7)) & 1:
+                x += 1
+                continue
+            s = x
+            while x < n and (rows[base + (x >> 3)] >> (x & 7)) & 1:
+                x += 1
+            fill(V(x0 + s * px, y0 + y * px), V((x - s) * px, px), col)

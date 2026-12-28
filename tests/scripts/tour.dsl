@@ -80,13 +80,14 @@ down  o  down*2  enter  down  enter
 right  enter  right  s  up  +  -  enter  back  back
 down*2  enter  right  enter  a  up  o  down  back
 down  enter  enter  wait:10  enter  back
-# -- settings: every row, the song packs screen, the example songs, then About
+# -- settings: every row, the packs screen, what the lock is, the example songs, then About
 right  enter  enter  enter
 down  enter  enter  enter
 down  enter  enter
 down  enter  enter
 down  enter  enter
 down  enter  down  up  back
+down  enter  back
 down  enter  wait:10
 down  enter  enter
 left*4

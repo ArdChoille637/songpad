@@ -6,6 +6,7 @@ like plucked strings and drums, not beeps. A song can have a WAV track: SongPad 
 and bars, and the lyrics scroll with the waveform while it plays. Plain JSON on the SD card, ChordPro and TXT export.
 A song can be handed to a co-writer as one file, a song pack, encrypted with a key you share once.
 Everything on the card can be backed up to a phone, as QR codes the phone's camera reads.
+SongPad can be locked with the six-digit codes of an authenticator app.
 Autosave every ~3 s of edits, plus a revision history (up to 20 snapshots per song, restore is
 undoable). Five example songs can be added from Settings.
 
@@ -196,10 +197,39 @@ All of it works offline, from word banks on the card.
   counted from single words, so treat them as a hint; irony goes over its head. The first `R` in
   a song does this reading by itself. After big changes, open Themes + mood to read it again.
 
+## Lock
+
+Settings > *Lock* makes SongPad ask for a six-digit code when it starts: the code that an
+authenticator app shows, such as Apple Passwords, Authy or Google Authenticator. There is
+no password to think up and nothing to sign up for.
+
+- **Turn it on**: SongPad shows a QR code. Scan it with the app, or press K and type the
+  key that is shown instead. Then type the code the app shows, which proves that the key
+  arrived. SongPad then shows a backup code, once: write it down.
+- **Open SongPad**: type the code the app shows. Five wrong codes mean a wait of 30
+  seconds, five more a minute, and so on up to 16 minutes.
+- **The clock.** The codes change every 30 seconds, so the device's clock has to be right
+  to about a minute. Picoware sets it over WiFi and forgets it when the device is
+  switched off. Away from WiFi, press T on the lock's screen and type the date and time
+  your phone shows (as 2026-12-28 14:05; whatever time zone that is in), or press W once
+  WiFi is connected.
+- **The backup code** opens SongPad once, without the app and without the clock, and
+  turns the lock off. Turning it on again gives a new key and a new backup code.
+- **Turn it off**: Settings > *Lock*, with a code.
+
+What it is for: someone who picks up your device cannot open SongPad. What it is not:
+a safe. The songs stay plain files on the card, and the lock's key is in `settings.json`
+beside them. A computer reads them, and so does Picoware's own file manager on the
+device. Taking the `"lock"` entry out of that file removes the lock, which is also the
+way back in if the phone and the backup code are both lost. A code that was shown but
+not used stays good for someone who sets the clock back to its minute, until SongPad has
+been opened again. To protect a song on its way to someone, use a song pack with a song
+key.
+
 ## Settings
 
 Animation (Smooth / Quick / Off), Theme (Classic / Ocean / Ember), Menu sounds, Metronome click,
-Instrument sounds (On / Off), **Packs + backup** (see above), **Add example songs**, and **About**, which shows free memory, how
+Instrument sounds (On / Off), **Packs + backup** and **Lock** (see above), **Add example songs**, and **About**, which shows free memory, how
 long one screen redraw takes on this device and how long a sound takes to start.
 
 ## Instrument sounds
@@ -258,9 +288,12 @@ songs: edit, transpose or delete them like your own.
     has one). `squeeze.py` - packs text as zlib (the firmware can only unpack) and
     unpacks it, 8 KB at a time. `scr_pack.py` - the screen. All of them are loaded only
     while that screen is open.
-  - `qr.py` - makes QR codes of capitals and digits, any size the standard has.
+  - `qr.py` - makes QR codes, of capitals and digits or of any text, any size the standard has.
     `armor.py` - base32, and a file cut into text parts that are found again in a note,
     whatever order they are in. `scr_qr.py` - the screen that shows a backup as codes.
+  - `lock.py` - the lock's rules: the six-digit codes (RFC 6238), a clock that is a
+    minute off or was typed by hand in whatever time zone, the backup code, the waits.
+    `scr_lock.py` - its screens: the question at the start, turning it on and off.
   - `examples.py` - the example songs, loaded only while they are being added
   - `rare.py` - About, adding the examples and the ChordPro export: seldom used, so kept
     out of `app.py`, which the PicoCalc has to hold whole while it loads it
@@ -353,6 +386,12 @@ songs: edit, transpose or delete them like your own.
   the codes off the screen's pixels in the app; and restores from such text there.
 - `tests/scripts/sim.sh backup` - backs up the example songs in the simulator and shows the
   codes in all three sizes.
+- `tests/test_lock.py` makes the codes a phone would show with Python's own `hmac`, and
+  checks the lock's rules (a minute either way, no code twice, a clock in local time or
+  typed by hand, the backup code, the waits) and the app: that nothing opens and no song
+  is drawn before the code is right, also when something fails.
+- `tests/scripts/sim.sh lock` - starts locked in the simulator, opens with the code of the
+  moment, turns the lock off and shows the code for setting it up.
 - `tests/test_words.py` checks the word banks, the look-ups, the themes and the rhyme ranking.
 - `tests/scripts/sim.sh words` - rhymes, similar words and themes in the simulator.
 - `tests/scripts/sim.sh sound` - adds the example songs, then strums and plays tabs with the

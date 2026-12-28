@@ -118,7 +118,11 @@ class App:
         self.pk = None       # ... the packs screen's (scr_pack.py), the QR codes' (scr_qr.py)
         self.qr = None
         self.held = False    # Picoware's low power mode is being kept off (see awake)
-        self.start_anim("intro")
+        self.lk = bool(self.cfg.get("lock"))  # the lock (scr_lock.py): True = locked
+        if not self.lk:
+            self.start_anim("intro")
+        elif not self.go("lock", False):
+            raise OSError("lock")
 
     # ---------------------------------------------------------- drawing
     def metrics(self, size):
@@ -717,6 +721,9 @@ class App:
     def lost(self, e):
         """A screen could not be (re)loaded, e.g. no memory: fall back to the menu."""
         print("[SongPad] screen lost", self.mode, type(e).__name__, e)
+        if self.mode == "lock":
+            self.vm.back()  # (never past the lock)
+            return
         if self.run:
             self.end_run()
         self.clock_stop()
@@ -799,7 +806,7 @@ class App:
     INFO = ("title", "key", "mode", "tempo", "capo", "time",
             "metro", "wave", "shapes", "stats", "toset", "export", "theme")
     FIELDS = ("key", "mode", "tempo", "capo", "time")  # changed in place with the arrows
-    SETUP = ("anim", "theme", "uisound", "click", "inst", "packs", "examples", "about")
+    SETUP = ("anim", "theme", "uisound", "click", "inst", "packs", "lock", "examples", "about")
     ANIMS = ("smooth", "quick", "off")
     # ms for a blade flip. A key press always cuts a slide short, so a longer,
     # gentler slide never makes the menu wait.
@@ -1365,6 +1372,7 @@ class App:
                 "Instrument sounds\n" + ("Off" if not c.get("inst", 1) else
                                          "On" if self.inst_on() else "Not on card"),
                 "Packs + backup\n>",
+                "Lock\n" + ("On >" if c.get("lock") else "Off >"),
                 "Add example songs\n>",
                 "About SongPad\n>"]
 
@@ -1375,6 +1383,9 @@ class App:
             return
         if key == "packs":
             self.packs()
+            return
+        if key == "lock":
+            self.go("lock")
             return
         if key == "anim":
             i = self.ANIMS.index(c["anim"]) if c.get("anim") in self.ANIMS else 0

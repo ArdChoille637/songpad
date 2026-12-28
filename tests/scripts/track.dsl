@@ -3,7 +3,7 @@
 # simulated card first. Run it with: tests/scripts/sim.sh track
 #
 # -- the example songs, then Wayfaring Stranger's Song blade
-right*4  down*6  enter  wait:10
+right*4  down*7  enter  wait:10
 left*4
 up  enter
 right*3  down*7  enter  wait:10

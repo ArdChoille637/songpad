@@ -22,6 +22,20 @@ f993131cc2d8 3090de4ef5d6 747adcfc92c0 65be16e20988 d2d74d2147a6 96bfeaea4455 1f
 09db755eef8e fa1f55c39741 1ce4417dedf8 e0c9fcbc239a 54a1d7f87172 47042a273452 decd538ac6c2 19ce167c8878
 """.split()
 
+# the same for text of any kind, which goes in as bytes (the lock's set-up link)
+RIGHT_RAW = """
+0e7f41c466fd c52c91cc63d5 a20fbf792978 c111c7c6b4ed 3fa70ccd5ca3 02a7fbd6986e bc19dcf76483 42f9ff591188
+1d0ec76251f2 0312aa84ebb5 68a1778ff5b9 f05dca057abb e10acd5c41b8 712543f0b628 160d33492716 cb65a4b594c6
+""".split()
+
+
+def raw_for(v, n):
+    x, out = v * 104729 + n, []
+    for _ in range(n):
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        out.append(chr(33 + (x >> 16) % 94))
+    return "".join(out)
+
 
 def text_for(v, n):
     """Text that needs no random numbers: every character comes around."""
@@ -59,6 +73,23 @@ class Codes(unittest.TestCase):
                 self.assertEqual((size, len(m)), (17 + 4 * v, size * stride))
                 got.append(hashlib.sha256(bytes(m)).hexdigest()[:12])
         self.assertEqual(got, RIGHT)
+
+    def test_text_of_any_kind_goes_in_as_bytes(self):
+        got = []
+        # (how many bytes each holds: the numbers in the standard's table)
+        for v, most in ((1, 17), (2, 32), (5, 106), (9, 230), (10, 271), (26, 1367), (27, 1465),
+                        (40, 2953)):
+            for n in (most, most // 2):
+                got.append(hashlib.sha256(bytes(qr.make(raw_for(v, n), v, True)[2])).hexdigest()[:12])
+            with self.assertRaises(ValueError):
+                qr.make("x" * (most + 1), v, True)
+        self.assertEqual(got, RIGHT_RAW)
+        # letters outside ASCII count as the bytes they are written with
+        qr.make("caf\u00e9" * 3 + "ab", 1, True)
+        with self.assertRaises(ValueError):
+            qr.make("caf\u00e9" * 3 + "abc", 1, True)
+        # and capitals are a different code as bytes than as capitals
+        self.assertNotEqual(qr.make("SONGPAD", 1, True)[2], qr.make("SONGPAD", 1)[2])
 
     def test_how_much_a_code_holds(self):
         # (the numbers in the standard's table for the lowest error correction)

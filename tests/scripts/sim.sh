@@ -31,6 +31,11 @@ if [ "$name" = track ]; then
     mkdir -p "$pw/simulator/sdcard/music"
     python3 "$here/../test_wave.py" make "$wav"
 fi
+if [ "${name#lock}" != "$name" ]; then  # a lock that is already on (gen.py knows its key)
+    mkdir -p "$data"
+    printf '{"lock": {"k": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "t": 0, "n": 0, "s": "", "b": ""}}' \
+        > "$data/settings.json"
+fi
 python3 -I "$here/gen.py" "$here/$name.dsl" > "$out/$name.txt"
 frames=$(awk '$1=="wait"{f+=$2} $1=="keys"{f+=1} END{print f+40}' "$out/$name.txt")
 (cd "$pw" && sh tools/run-micropython-desktop.sh --headless --audio silent --network offline \
