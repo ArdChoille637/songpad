@@ -42,13 +42,13 @@ text:2  SAVE
 # -- Song blade: key and tempo in place, stats, add to a new set, export
 right  down  enter  right  left  enter
 down*2  enter  up*2  enter
-down*5  enter  enter
+down*6  enter  enter
 down  enter  enter
 text:Friday  SAVE
 down  enter
 # -- metronome from the song (split beats, ramp), then chord shapes in its key
-up*4  enter  s  enter  wait:20  enter  r  enter  wait:20  back
-down  enter  right  v  enter  +  -  m  s  up  down  back
+up*5  enter  s  enter  wait:20  enter  r  enter  wait:20  back
+down*2  enter  right  v  enter  +  -  m  s  up  down  back
 # -- history: checkpoint, restore
 right  enter  enter  down  enter
 back

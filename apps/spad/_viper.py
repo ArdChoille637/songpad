@@ -1,0 +1,12 @@
+# Lets wave.py's machine-code loops run as ordinary Python where there is no viper
+# (a computer's Python, for the tests). Never imported on the PicoCalc.
+def viper(f):
+    return f
+
+
+def ptr8(b):
+    return b
+
+
+def ptr32(b):
+    return memoryview(b).cast("i") if isinstance(b, bytearray) else b

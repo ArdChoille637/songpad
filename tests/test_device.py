@@ -295,6 +295,29 @@ class OnTheDevice(unittest.TestCase):
         self.assertTrue(st.delete_idea(ideas[1]["id"]))
         self.assertEqual([i["text"] for i in st.list_ideas()], ["second"])
 
+    def test_a_heard_track_still_fits_in_a_full_song(self):
+        st = self.s
+        song = st.new_song("Track", "A")
+        secs, tbs = self.fill(song)
+        for i in range(25):
+            st.snapshot(song, secs, tbs, i, "auto")
+        st.save_muse(song["id"], {"rev": 1})
+        heard = {"v": 1, "bpm": 92.0, "per": 652.17, "t0": 400.5, "nb": 4, "d": 0}
+        peaks = bytes(range(256)) * 40  # (every byte value, the line end among them)
+        for _ in range(3):  # listening again writes over the old file
+            self.assertTrue(st.save_track(song["id"], dict(heard), peaks))
+        r, pk = Store(self.c).load_track(song["id"])
+        self.assertEqual((r["bpm"], r["t0"], bytes(pk)), (92.0, 400.5, peaks))
+        # cut off while it was being written: not half a waveform, but nothing
+        p = "%s/songs/%s/track.bin" % (ROOT, song["id"])
+        self.c.files[p] = self.c.files[p][:-100]
+        self.assertIsNone(st.load_track(song["id"]))
+        self.c.files[p] = b"\xff\xfe not a track"
+        self.assertIsNone(st.load_track(song["id"]))
+        self.assertIsNone(st.load_track(st.new_song("None", "C")["id"]))
+        st.delete_song(song["id"])
+        self.assertFalse([f for f in self.c.tree() if song["id"] in f])
+
     def test_every_name_in_a_song_folder_is_short(self):
         st = self.s
         song = st.new_song("Names", "C")

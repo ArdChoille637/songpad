@@ -103,11 +103,14 @@ class DeviceCard:
         self.dirs[path] = _Dir(True)
         return True
 
-    def read(self, path):
+    def read(self, path, mode="r"):
         path = self._norm(path)
         if path not in self.files:
             raise FileNotFoundError(path)
-        return self.files[path]
+        data = self.files[path]
+        if mode == "r":  # text; any other mode gives the bytes
+            return data.decode() if isinstance(data, bytes) else data
+        return data if isinstance(data, bytes) else data.encode()
 
     def write(self, path, data, mode="w"):
         path = self._norm(path)
@@ -116,6 +119,12 @@ class DeviceCard:
             raise FileNotFoundError(parent)
         if path in self.files and mode == "a":
             self.files[path] += data
+            return True
+        if mode not in ("w", "a"):  # Picoware: any other mode adds bytes to the end
+            old = self.files.get(path, b"")
+            if path not in self.files:
+                self.dirs[parent].add(name, parent)
+            self.files[path] = (old if isinstance(old, bytes) else old.encode()) + bytes(data)
             return True
         if path in self.files:  # the driver removes the old file, then makes a new one
             self.dirs[parent].drop(name)

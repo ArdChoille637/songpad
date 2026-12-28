@@ -84,6 +84,18 @@ class Safety(unittest.TestCase):
             [{"id": "../../apps", "t": "x"}, 3, {"id": self.song["id"], "t": "Northbound"}]))
         self.assertEqual([e["t"] for e in st.songs()], ["Northbound"])
 
+    def test_a_doctored_track_setting_is_dropped(self):
+        st, song = self.st, self.song
+        for bad in ("/music/a.wav", ["/music/a.wav"], {"q": 1}, {"p": 5}, {"p": "/music/a.txt"},
+                    {"p": "/music/../picoware/x.wav"}, {"p": "/music/a.wav", "n": "10"},
+                    {"p": "/music/a.wav", "m": [100, "200"]}, {"p": "/music/a.wav", "b": 1.5}):
+            song["wav"] = bad
+            st.save_song(song)
+            self.assertNotIn("wav", self.again().load_song(song["id"]), bad)
+        song["wav"] = {"p": "/music/My Beat.WAV", "q": 1, "m": [400, 3010], "n": -20}
+        st.save_song(song)
+        self.assertEqual(self.again().load_song(song["id"])["wav"], song["wav"])
+
     def test_a_section_file_cannot_pass_itself_off_as_another(self):
         self.sec["id"] = "../../apps/other"
         self.c.write(self.st._item(self.song["id"], "sections", self.song["order"][0]), json.dumps(self.sec))

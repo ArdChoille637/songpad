@@ -114,6 +114,7 @@ class App:
         self.rline = False   # the Rhymes screen works on the lyric line we came from
         self.rview = "r"     # "r" rhymes, "t" thesaurus
         self.rword = ""
+        self.wv = None       # the Track screen's state (scr_wave.py), None = not open
         self.start_anim("intro")
 
     # ---------------------------------------------------------- drawing
@@ -766,7 +767,7 @@ class App:
              ("Tuning notes", "tuner"), ("Metronome", "metro"), ("Rhymes + words", "rhyme"))
     BIG_LISTS = ("songs", "sets", "tools", "lyrics", "tabs")
     INFO = ("title", "key", "mode", "tempo", "capo", "time",
-            "metro", "shapes", "stats", "toset", "export", "theme")
+            "metro", "wave", "shapes", "stats", "toset", "export", "theme")
     FIELDS = ("key", "mode", "tempo", "capo", "time")  # changed in place with the arrows
     SETUP = ("anim", "theme", "uisound", "click", "inst", "examples", "about")
     ANIMS = ("smooth", "quick", "off")
@@ -1244,7 +1245,9 @@ class App:
         capo = "%d, %s shapes" % (s["capo"], theory.capo_shapes(s["key"], s["capo"])) if s["capo"] else "none"
         return ["Title\n" + s["title"], "Key\n" + s["key"], "Mode\n" + s["mode"],
                 "Tempo\n%d bpm" % s["tempo"], "Capo\n" + capo, "Time\n" + s.get("time", "4/4"),
-                "Metronome at this tempo\n>", "Chord shapes in this key\n>", "Song stats\n>",
+                "Metronome at this tempo\n>",
+                "Track + lyrics\n" + (s["wav"]["p"].split("/")[-1] if s.get("wav") else ">"),
+                "Chord shapes in this key\n>", "Song stats\n>",
                 "Add to a set\n>", "Export ChordPro + TXT\n>", "Themes + mood\n>"]
 
     def info_enter(self, f):
@@ -1274,8 +1277,8 @@ class App:
             self.add_to_set(s["id"])
         elif f == "export":
             self.do_export()
-        elif f == "theme":
-            self.go("theme")
+        elif f in ("theme", "wave"):
+            self.go(f)
 
     def key_field(self, b):
         """Song blade: arrows change the selected field (key, mode, tempo, capo, time)."""

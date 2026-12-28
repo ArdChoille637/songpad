@@ -18,11 +18,17 @@ if [ -e "$keep" ]; then
     exit 1
 fi
 [ -e "$data" ] && mv "$data" "$keep"
+wav="$pw/simulator/sdcard/music/sp-test.wav"
 restore() {
     rm -rf "$data"
+    if [ "$name" = track ]; then rm -f "$wav"; fi
     if [ -e "$keep" ]; then mv "$keep" "$data"; fi
 }
 trap restore EXIT
+if [ "$name" = track ]; then
+    mkdir -p "$pw/simulator/sdcard/music"
+    python3 "$here/../test_wave.py" make "$wav"
+fi
 python3 -I "$here/gen.py" "$here/$name.dsl" > "$out/$name.txt"
 frames=$(awk '$1=="wait"{f+=$2} $1=="keys"{f+=1} END{print f+40}' "$out/$name.txt")
 (cd "$pw" && sh tools/run-micropython-desktop.sh --headless --audio silent --network offline \

@@ -246,6 +246,8 @@ class Store:
                 s[k] = v
         s["tempo"] = max(30, min(260, s["tempo"]))
         s["order"] = [x for x in s["order"] if ok_id(x)]
+        if "wav" in s and not Store._wav_ok(s["wav"]):
+            del s["wav"]
         s["tabs"] = [x for x in s["tabs"] if ok_id(x)]
         return s
 
@@ -262,8 +264,48 @@ class Store:
     def load_muse(self, sid):
         return self.read_json(self._sd(sid) + "/muse.json")
 
+    @staticmethod
+    def _wav_ok(w):
+        """The song's track settings: a WAV on the card, and whole numbers."""
+        if not isinstance(w, dict):
+            return False
+        p, m = w.get("p"), w.get("m", [])
+        if not (isinstance(p, str) and p[:1] == "/" and p[-4:].lower() == ".wav"
+                and ".." not in p and len(p) < 200):
+            return False
+        if not (isinstance(m, list) and len(m) < 2000):
+            return False
+        for v in [w.get(k, 0) for k in "qhsnbr"] + m:
+            if type(v) is not int:
+                return False
+        return True
+
     def save_muse(self, sid, got):
         return self.write_json(self._sd(sid) + "/muse.json", got)
+
+    # What wave.py heard in the song's WAV file: a line of JSON, then the waveform, one
+    # byte per column. One file, because the song's folder has room for just one more.
+    def load_track(self, sid):
+        """(result, waveform) or None."""
+        p = self._sd(sid) + "/track.bin"
+        try:
+            if not self.st.exists(p):
+                return None
+            raw = self.st.read(p, "rb")
+            i = raw.find(b"\n")
+            r = _js().loads(raw[:i].decode())
+            if r["n"] != len(raw) - i - 1:
+                return None  # cut short while it was being written
+            return r, raw[i + 1:]
+        except MemoryError:
+            raise
+        except Exception:
+            return None
+
+    def save_track(self, sid, r, peaks):
+        r["n"] = len(peaks)
+        p = self._sd(sid) + "/track.bin"
+        return bool(self.st.write(p, _js().dumps(r) + "\n") and self.st.write(p, peaks, "b"))
 
     def save_song(self, song):
         song["rev"] = song.get("rev", 0) + 1
@@ -285,6 +327,7 @@ class Store:
             self._wipe(d + "/" + sub)
         self._drop(d + "/song.json")
         self._drop(d + "/muse.json")
+        self._drop(d + "/track.bin")
         self.st.rmdir(d)
         self._save_index([e for e in self.index() if e["id"] != sid])
         sets = self.sets()
