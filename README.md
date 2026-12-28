@@ -459,6 +459,10 @@ songs: edit, transpose or delete them like your own.
 - `tests/test_smoke.py` presses random keys on every screen: on a good card, on a card
   that drops writes, on cards with damaged files, and all of it again encrypted. SongPad
   must not stop, and must say so when something was not saved.
+- `tests/test_audit.py` has a test for each thing the audit of the whole app put right:
+  sections, tabs, settings, sets, ideas and lists of the wrong kind, a save that fails, an
+  error in a screen, files left open, a track that was being heard again, and Picoware's
+  light mode.
 - `tests/scripts/sim.sh vault` - encrypts the example songs in the simulator, opens one,
   checks the files and turns the encryption off; `vault2` starts on a card that
   `tools/vault.py` sealed, opens it with the passphrase and edits a line.
