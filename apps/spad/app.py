@@ -115,6 +115,7 @@ class App:
         self.rview = "r"     # "r" rhymes, "t" thesaurus
         self.rword = ""
         self.wv = None       # the Track screen's state (scr_wave.py), None = not open
+        self.pk = None       # ... and the song packs screen's (scr_pack.py)
         self.held = False    # Picoware's low power mode is being kept off (see awake)
         self.start_anim("intro")
 
@@ -792,7 +793,7 @@ class App:
     INFO = ("title", "key", "mode", "tempo", "capo", "time",
             "metro", "wave", "shapes", "stats", "toset", "export", "theme")
     FIELDS = ("key", "mode", "tempo", "capo", "time")  # changed in place with the arrows
-    SETUP = ("anim", "theme", "uisound", "click", "inst", "examples", "about")
+    SETUP = ("anim", "theme", "uisound", "click", "inst", "packs", "examples", "about")
     ANIMS = ("smooth", "quick", "off")
     # ms for a blade flip. A key press always cuts a slide short, so a longer,
     # gentler slide never makes the menu wait.
@@ -1271,7 +1272,7 @@ class App:
                 "Metronome at this tempo\n>",
                 "Track + lyrics\n" + (s["wav"]["p"].split("/")[-1] if s.get("wav") else ">"),
                 "Chord shapes in this key\n>", "Song stats\n>",
-                "Add to a set\n>", "Export ChordPro + TXT\n>", "Themes + mood\n>"]
+                "Add to a set\n>", "Export\n>", "Themes + mood\n>"]
 
     def info_enter(self, f):
         s = self.song
@@ -1299,7 +1300,8 @@ class App:
         elif f == "toset":
             self.add_to_set(s["id"])
         elif f == "export":
-            self.do_export()
+            self.popup("Export", [("ChordPro and text files", lambda: self.rare("export")),
+                                  ("Song pack: for a co-writer", lambda: self.packs("out"))])
         elif f in ("theme", "wave"):
             self.go(f)
 
@@ -1329,14 +1331,22 @@ class App:
         self.icache = {}
         self.dirty = True
 
-    def do_export(self):
-        s = self.song
-        tbs = self.store.load_tabs(s)
-        base = "%s/exports/%s" % (self.store.root, "".join(
-            c if c.isalpha() or c.isdigit() else "_" for c in s["title"])[:24] or s["id"])
-        self.store.write_text(base + ".cho", fmt.to_chordpro(s, self.secs, tbs))
-        self.store.write_text(base + ".txt", fmt.to_text(s, self.secs, tbs))
-        self.flash("Saved " + base.split("/")[-1] + ".cho/.txt")
+    def packs(self, do=""):
+        self.pk = {"do": do}
+        self.go("pack")
+
+    def rare(self, name):
+        """What is seldom asked for is in rare.py, loaded for the moment it runs."""
+        import sys
+        try:
+            from spad import rare
+            getattr(rare, name)(self)
+        finally:
+            sys.modules.pop("spad.rare", None)
+            try:
+                delattr(sys.modules["spad"], "rare")
+            except Exception:
+                pass
 
     # ---- Settings blade
     def setup_rows(self):
@@ -1348,28 +1358,17 @@ class App:
                 "Metronome click\n" + ("On" if c.get("click") else "Off"),
                 "Instrument sounds\n" + ("Off" if not c.get("inst", 1) else
                                          "On" if self.inst_on() else "Not on card"),
+                "Song packs + key\n>",
                 "Add example songs\n>",
                 "About SongPad\n>"]
 
     def setup_change(self, key):
         c = self.cfg
-        if key == "about":
-            import gc
-            gc.collect()
-            rows = ["SongPad " + VERSION, "Offline songwriting notebook",
-                    "Files: /picoware/songpad/",
-                    "Free memory: %d KB" % (gc.mem_free() // 1024),
-                    "Screen redraw: %d ms" % self.ft]
-            if self.wt:
-                rows.append("Sound start: %d ms" % self.wt)
-            if self.tm:  # how well the last metronome / play-along / tab run kept time
-                rows.append("Last run: %d steps" % self.tm[0])
-                rows.append(" latest %d ms, lost %d" % (self.tm[1], self.tm[2]))
-                rows.append(" gap %d draw %d tidy %d" % (self.tm[3], self.tm[4], self.tm[5]))
-            self.popup("About", [(r, None) for r in rows])
+        if key in ("about", "examples"):
+            self.rare(key)
             return
-        if key == "examples":
-            self.add_examples()
+        if key == "packs":
+            self.packs()
             return
         if key == "anim":
             i = self.ANIMS.index(c["anim"]) if c.get("anim") in self.ANIMS else 0
@@ -1385,27 +1384,6 @@ class App:
         self.store.save_settings(c)
         if key == "uisound":
             self.ui_snd(1)
-
-    def add_examples(self):
-        """Copy the example songs into the song list (ones already there are skipped)."""
-        import sys
-        self.msg = "Adding example songs..."
-        self.draw_blades()
-        try:
-            from spad import examples
-            n = examples.add(self.store)
-        except Exception as e:
-            print("[SongPad] examples:", type(e).__name__, e)
-            n = -1
-        sys.modules.pop("spad.examples", None)
-        try:
-            delattr(sys.modules["spad"], "examples")
-        except Exception:
-            pass
-        self.icache = {}
-        self.flash("Could not add the examples" if n < 0 else
-                   "Examples are already here" if n == 0 else
-                   "Added %d example song%s" % (n, "" if n == 1 else "s"))
 
     # ================================================================ SECTIONS (Lyrics blade)
     # Section k is song["order"][k]; on the blade it is row k + 1 (row 0 = "+ New").

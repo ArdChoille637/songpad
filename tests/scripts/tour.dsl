@@ -45,7 +45,7 @@ down*2  enter  up*2  enter
 down*6  enter  enter
 down  enter  enter
 text:Friday  SAVE
-down  enter
+down  enter  enter
 # -- metronome from the song (split beats, ramp), then chord shapes in its key
 up*5  enter  s  enter  wait:20  enter  r  enter  wait:20  back
 down*2  enter  right  v  enter  +  -  m  s  up  down  back
@@ -80,12 +80,13 @@ down  o  down*2  enter  down  enter
 right  enter  right  s  up  +  -  enter  back  back
 down*2  enter  right  enter  a  up  o  down  back
 down  enter  enter  wait:10  enter  back
-# -- settings: every row, the example songs, then About
+# -- settings: every row, the song packs screen, the example songs, then About
 right  enter  enter  enter
 down  enter  enter  enter
 down  enter  enter
 down  enter  enter
 down  enter  enter
+down  enter  down  up  back
 down  enter  wait:10
 down  enter  enter
 left*4
